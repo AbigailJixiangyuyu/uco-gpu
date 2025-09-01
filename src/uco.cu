@@ -223,6 +223,7 @@ __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, I
 {
 	const int laneId = threadIdx.x % WARP_SIZE;
 	const int warpId = threadIdx.x / WARP_SIZE;
+	const int warpNum = blockDim.x / WARP_SIZE;
 
 	// 拿到动态规划空间
 	Float *dp1 = sharedDp + warpId * 2 * k;
@@ -230,7 +231,7 @@ __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, I
 	Float *temp;
 
 	// 先把第一块拿过来
-	int index = indexTable->indexes[indexTable->offsets[u]];
+	int index = indexTable->indexes[indexTable->offsets[u] + warpId];
 	Float *data = storeBuffer->buffer + index * k;
 	for (int i = laneId; i < k; i += WARP_SIZE)
 	{
@@ -239,7 +240,7 @@ __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, I
 	__syncwarp();
 
 	Float p;
-	for (int i = indexTable->offsets[u] + 1; i < indexTable->offsets[u + 1]; ++i)
+	for (int i = indexTable->offsets[u] + warpId + 1; i < indexTable->offsets[u + 1]; i += warpNum)
 	{
 		index = indexTable->indexes[i];
 		data = storeBuffer->buffer + index * k;
@@ -263,7 +264,57 @@ __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, I
 		dp2 = temp;
 		__syncwarp();
 	}
+	// 移动到指定位置
+	dp2 = sharedDp + warpId * 2 * k;
+	for (int i = laneId; i < k; i += WARP_SIZE)
+	{
+		dp2[i] = dp1[i];
+	}
+	__syncthreads();
 
+	// 同一个 block 内部的合并
+	// 2合1
+	// pr("merge 2T1");
+	int groupId = warpId / 2;
+	int threadNum = BLOCK_SIZE / 2;
+	int threadId = threadIdx.x % threadNum;
+	dp1 = sharedDp + groupId * k * 2;
+	dp2 = dp1 + k * 2;
+	temp = dp1 + k;
+	for (int i = threadId; i < k; i += threadNum)
+	{
+		temp[i] = F_ZERO;
+	}
+	__syncthreads();
+	// merge
+	for (int k1 = threadId; k1 < k; k1 += threadNum)
+	{
+		p = dp2[k1];
+		for (int k2 = 0; k2 < k - k1; ++k2)
+		{
+			atomicAdd(&temp[k1 + k2], p * dp1[k2]);
+		}
+	}
+	__syncthreads();
+	// 四合一
+	dp1 = sharedDp + k;
+	dp2 = sharedDp + 3 * k;
+	temp = sharedDp;
+	for (int i = threadIdx.x; i < k; i += blockDim.x)
+	{
+		temp[i] = F_ZERO;
+	}
+	__syncthreads();
+	for (int k1 = threadIdx.x; k1 < k; k1 += blockDim.x)
+	{
+		p = dp2[k1];
+		for (int k2 = 0; k2 < k - k1; ++k2)
+		{
+			atomicAdd(&temp[k1 + k2], p * dp1[k2]);
+		}
+	}
+	dp1 = temp;
+	__syncthreads();
 	// 求和
 	Float sum = F_ZERO;
 	for (int i = laneId; i < k; i += WARP_SIZE)
@@ -755,13 +806,13 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				grid.sync();
 				// ShowIndexTable(indexTable, 10);
 				// ShowStoreBuffer(storeBuffer);
-				grid.sync();
+				// grid.sync();
 				// 然后开始合并操作
-				for (int t = globalWarpId; t < GetGlobalBufferSize(slowBuffer); t += globalWarpNum)
+				for (int t = blockIdx.x; t < GetGlobalBufferSize(slowBuffer); t += gridDim.x)
 				{
 					u = globalBuffer2->buffer[t];
 					temp = mergeInermediareKprob(u, k, storeBuffer, indexTable, sharedDp);
-					if (laneId == 0)
+					if (threadIdx.x == 0)
 					{
 						kprobs[u] = temp;
 						if (temp <= *minCurthres)
@@ -773,7 +824,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 							inQueue[u] = 0;
 						}
 					}
-					__syncwarp();
+					__syncthreads();
 				}
 				grid.sync();
 

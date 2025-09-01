@@ -121,7 +121,7 @@ int main()
 	SortByCore(graphGpu, graphMetaGpu);
 	CUDA_CHECK(cudaMemcpy(graph.nodes.data(), graphMetaGpu.nodes, graph.vertixNumber * sizeof(int), cudaMemcpyDeviceToHost));
 
-	graph.kmax = 32;
+	// graph.kmax = 20;
 	sharedDynamicSize = BLOCK_SIZE / WARP_SIZE * 2 * graph.kmax * sizeof(Float);
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
@@ -132,6 +132,7 @@ int main()
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
 		splitSize = k * 32;
+		// splitSize = 1;
 		if (k % 10 == 1)
 			pr("Current compute k = %d\n", k);
 
@@ -239,8 +240,8 @@ int main()
 	timer.showInfo();
 
 #ifdef CHECK_RESULT
-	// graph.ShowYitaOrder();
-	writeToFile("data/gpuResultLb.bin", graph.yitaOrder);
+	graph.ShowYitaOrder();
+	// writeToFile("data/gpuResultLb.bin", graph.yitaOrder);
 #endif // CHECK_RESULT
 
 	// graph.ShowGraph();
