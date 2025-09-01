@@ -657,43 +657,8 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			{
 				while (GetHybridBufferSize(&buffer) > 0)
 				{
-
-#ifdef ONCE_POP4
-					valNum = HybridBufferPop4(&buffer, &value4);
-					if (valNum > 0)
-					{
-						if (laneId == 0)
-						{
-							atomicAdd(&deletedNum, valNum);
-						}
-						for (int i = 0; i < valNum; i++)
-						{
-							u = val4Ptr[i];
-							if (laneId == 0)
-							{
-								result[u] = *minCurthres;
-								deleted[u] = true;
-								// CUDA_INFO("result[%d]=%.4f", u, *minCurthres);
-							}
-							__syncwarp();
-							for (int j = laneId; j < coreDegs[u]; j += WARP_SIZE)
-							{
-								v = adj[offs[u] + j];
-								if (!deleted[v])
-								{
-									if (lb[v] > *minCurthres)
-										dirty[v] = true;
-									else
-										pushUnique2GlobalBuffer(globalBuffer2, inQueue, v);
-									// CUDA_INFO("将点%d的邻居点%d加入到Q2中", u, v);
-								}
-							}
-							__syncwarp();
-						}
-					}
-#else
 					valNum = HybridBufferPop(&buffer, &value);
-					if (valNum > 0)
+					if (valNum > 0 && !deleted[value])
 					{
 						// 处理点 u
 						u = value;
@@ -711,7 +676,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 							v = adj[offs[u] + j];
 							if (!deleted[v])
 							{
-
 								if (lb[v] > *minCurthres)
 									dirty[v] = true;
 								else
@@ -720,9 +684,9 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 							}
 						}
 					}
-#endif // ONCE_POP4
 				}
-				__syncthreads();
+				// __syncthreads();
+				grid.sync();
 				if (threadIdx.x == 0)
 				{
 					buffer.gb = globalBuffer2;
@@ -738,7 +702,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				while (GetGlobalBufferSize(globalBuffer2) > 0)
 				{
 					num = GlobalBufferPop(globalBuffer2, &u);
-					if (num > 0 && laneId == 0)
+					if (num > 0 && laneId == 0 && !deleted[u])
 					{
 						if (coreDegs[u] <= splitSize * (BLOCK_SIZE / WARP_SIZE))
 						{
@@ -749,6 +713,13 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 							GlobalBufferPush(slowBuffer, u);
 						}
 					}
+				}
+				grid.sync();
+				// 取出Q2里的节点更新
+				for (int t = globalWarpId; t < GetGlobalBufferSize(slowBuffer); t += globalWarpNum)
+				{
+					u = slowBuffer->buffer[t];
+					SplitNeighbors(u, offs, coreDegs, refactorBuffer, splitSize);
 				}
 				grid.sync();
 				// 处理 fast buffer
@@ -770,17 +741,11 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 								inQueue[u] = 0;
 							}
 						}
+						__syncwarp();
 					}
 				}
 				__syncthreads();
 				// grid.sync();
-				// 取出Q2里的节点更新
-				for (int t = globalWarpId; t < GetGlobalBufferSize(slowBuffer); t += globalWarpNum)
-				{
-					u = slowBuffer->buffer[t];
-					SplitNeighbors(u, offs, coreDegs, refactorBuffer, splitSize);
-				}
-				grid.sync();
 				// Q2里的点被分配干净，下面开始运算，首先初始化运算
 				for (int i = blockIdx.x; i < refactorBuffer->tail; i += gridDim.x)
 				{

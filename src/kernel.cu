@@ -132,8 +132,8 @@ int main()
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
 		splitSize = k * 32;
-		// if (k % 10 == 1)
-		pr("Current compute k = %d\n", k);
+		if (k % 10 == 1)
+			pr("Current compute k = %d\n", k);
 
 		// Step1 ÌáÈ¡×ÓÍ¼
 		ClearGraphMetaGpu(graphMetaGpu, graph);
