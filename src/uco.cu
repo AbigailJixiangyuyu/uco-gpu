@@ -2,6 +2,56 @@
 
 namespace cg = cooperative_groups;
 
+__device__ void blockMergeKprob(int k, Float *sharedDp)
+{
+	const int laneId = threadIdx.x % WARP_SIZE;
+	const int warpId = threadIdx.x / WARP_SIZE;
+	Float *dp1, *dp2, *temp, p;
+
+	// 同一个 block 内部的合并
+	// 2合1
+	// pr("merge 2T1");
+	int groupId = warpId / 2;
+	int threadNum = BLOCK_SIZE / 2;
+	int threadId = threadIdx.x % threadNum;
+	dp1 = sharedDp + groupId * k * 2;
+	dp2 = dp1 + k * 2;
+	temp = dp1 + k;
+	for (int i = threadId; i < k; i += threadNum)
+	{
+		temp[i] = F_ZERO;
+	}
+	__syncthreads();
+	// merge
+	for (int k1 = threadId; k1 < k; k1 += threadNum)
+	{
+		p = dp2[k1];
+		for (int k2 = 0; k2 < k - k1; ++k2)
+		{
+			atomicAdd(&temp[k1 + k2], p * dp1[k2]);
+		}
+	}
+	__syncthreads();
+	// 四合一
+	dp1 = sharedDp + k;
+	dp2 = sharedDp + 3 * k;
+	temp = sharedDp;
+	for (int i = threadIdx.x; i < k; i += blockDim.x)
+	{
+		temp[i] = F_ZERO;
+	}
+	__syncthreads();
+	for (int k1 = threadIdx.x; k1 < k; k1 += blockDim.x)
+	{
+		p = dp2[k1];
+		for (int k2 = 0; k2 < k - k1; ++k2)
+		{
+			atomicAdd(&temp[k1 + k2], p * dp1[k2]);
+		}
+	}
+	__syncthreads();
+}
+
 __device__ Float computeKprob(int u, int k,
 							  int *__restrict__ adj,
 							  int *__restrict__ offs,
@@ -171,52 +221,10 @@ __device__ void computeIntermediateKprob(int u, int k,
 	}
 	__syncthreads();
 
-	// 同一个 block 内部的合并
-	// 2合1
-	// pr("merge 2T1");
-	int groupId = warpId / 2;
-	int threadNum = BLOCK_SIZE / 2;
-	int threadId = threadIdx.x % threadNum;
-	dp1 = sharedDp + groupId * k * 2;
-	dp2 = dp1 + k * 2;
-	temp = dp1 + k;
-	for (int i = threadId; i < k; i += threadNum)
-	{
-		temp[i] = F_ZERO;
-	}
-	__syncthreads();
-	// merge
-	for (int k1 = threadId; k1 < k; k1 += threadNum)
-	{
-		p = dp2[k1];
-		for (int k2 = 0; k2 < k - k1; ++k2)
-		{
-			atomicAdd(&temp[k1 + k2], p * dp1[k2]);
-		}
-	}
-	__syncthreads();
-	// 四合一
-	dp1 = sharedDp + k;
-	dp2 = sharedDp + 3 * k;
-	temp = sharedDp;
-	for (int i = threadIdx.x; i < k; i += blockDim.x)
-	{
-		temp[i] = F_ZERO;
-	}
-	__syncthreads();
-	for (int k1 = threadIdx.x; k1 < k; k1 += blockDim.x)
-	{
-		p = dp2[k1];
-		for (int k2 = 0; k2 < k - k1; ++k2)
-		{
-			atomicAdd(&temp[k1 + k2], p * dp1[k2]);
-		}
-	}
-	dp1 = temp;
-	__syncthreads();
+	blockMergeKprob(k, sharedDp);
 
 	// 此次中间运算完成，存储到全局
-	StoreIntermediateResult(dp1, k, buffer, storeBufferTail, indexTable, u, index);
+	StoreIntermediateResult(sharedDp, k, buffer, storeBufferTail, indexTable, u, index);
 }
 
 __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, IndexTable *indexTable, Float *sharedDp)
@@ -272,49 +280,9 @@ __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, I
 	}
 	__syncthreads();
 
-	// 同一个 block 内部的合并
-	// 2合1
-	// pr("merge 2T1");
-	int groupId = warpId / 2;
-	int threadNum = BLOCK_SIZE / 2;
-	int threadId = threadIdx.x % threadNum;
-	dp1 = sharedDp + groupId * k * 2;
-	dp2 = dp1 + k * 2;
-	temp = dp1 + k;
-	for (int i = threadId; i < k; i += threadNum)
-	{
-		temp[i] = F_ZERO;
-	}
-	__syncthreads();
-	// merge
-	for (int k1 = threadId; k1 < k; k1 += threadNum)
-	{
-		p = dp2[k1];
-		for (int k2 = 0; k2 < k - k1; ++k2)
-		{
-			atomicAdd(&temp[k1 + k2], p * dp1[k2]);
-		}
-	}
-	__syncthreads();
-	// 四合一
-	dp1 = sharedDp + k;
-	dp2 = sharedDp + 3 * k;
-	temp = sharedDp;
-	for (int i = threadIdx.x; i < k; i += blockDim.x)
-	{
-		temp[i] = F_ZERO;
-	}
-	__syncthreads();
-	for (int k1 = threadIdx.x; k1 < k; k1 += blockDim.x)
-	{
-		p = dp2[k1];
-		for (int k2 = 0; k2 < k - k1; ++k2)
-		{
-			atomicAdd(&temp[k1 + k2], p * dp1[k2]);
-		}
-	}
-	dp1 = temp;
-	__syncthreads();
+	blockMergeKprob(k, sharedDp);
+
+	dp1 = sharedDp;
 	// 求和
 	Float sum = F_ZERO;
 	for (int i = laneId; i < k; i += WARP_SIZE)
