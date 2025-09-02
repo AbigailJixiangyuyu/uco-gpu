@@ -14,7 +14,7 @@ __device__ void blockMergeKprob(int k, Float *sharedDp)
 	int groupId = warpId / 2;
 	int threadNum = BLOCK_SIZE / 2;
 	int threadId = threadIdx.x % threadNum;
-	dp1 = sharedDp + groupId * k * 2;
+	dp1 = sharedDp + groupId * k * 4;
 	dp2 = dp1 + k * 2;
 	temp = dp1 + k;
 	for (int i = threadId; i < k; i += threadNum)
@@ -34,7 +34,7 @@ __device__ void blockMergeKprob(int k, Float *sharedDp)
 	__syncthreads();
 	// 四合一
 	dp1 = sharedDp + k;
-	dp2 = sharedDp + 3 * k;
+	dp2 = sharedDp + 5 * k;
 	temp = sharedDp;
 	for (int i = threadIdx.x; i < k; i += blockDim.x)
 	{
@@ -157,6 +157,7 @@ __device__ Float computeKprobBlock(int u, int k,
 	const int laneId = threadIdx.x % WARP_SIZE;
 	const int warpId = threadIdx.x / WARP_SIZE;
 	const int warpNum = blockDim.x / WARP_SIZE;
+	// pr("warp num =%d\n", warpNum);
 
 	// 拿到动态规划空间
 	Float *dp1 = sharedDp + warpId * 2 * k;
@@ -230,21 +231,25 @@ __device__ Float computeKprobBlock(int u, int k,
 
 	// 求和
 	Float sum = F_ZERO;
-	for (int i = laneId; i < k; i += WARP_SIZE)
+	if (warpId == 0)
 	{
-		sum += dp1[i];
-		// CUDA_INFO("k=%d,u=%d,dp[%d]=%.4f", k, u, i, dp1[i]);
+		for (int i = laneId; i < k; i += WARP_SIZE)
+		{
+			sum += dp1[i];
+			// CUDA_INFO("k=%d,u=%d,dp[%d]=%.4f", k, u, i, dp1[i]);
+		}
+
+		// 规约求和
+		for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
+		{
+			sum += __shfl_down_sync(SHFL_MASK, sum, offset);
+		}
+		sum = F_ONE - sum;
+		if (sum < F_ZERO)
+			sum = F_ZERO;
+		sum = roundf(sum * 1e6f) / 1e6f;
 	}
 
-	// 规约求和
-	for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
-	{
-		sum += __shfl_down_sync(SHFL_MASK, sum, offset);
-	}
-	sum = F_ONE - sum;
-	if (sum < F_ZERO)
-		sum = F_ZERO;
-	sum = roundf(sum * 1e6f) / 1e6f;
 	return sum;
 }
 
@@ -351,7 +356,7 @@ __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, I
 	__syncwarp();
 
 	Float p;
-	for (int i = indexTable->offsets[u] + warpId + 1; i < indexTable->offsets[u + 1]; i += warpNum)
+	for (int i = indexTable->offsets[u] + warpId + warpNum; i < indexTable->offsets[u + 1]; i += warpNum)
 	{
 		index = indexTable->indexes[i];
 		data = storeBuffer->buffer + index * k;
@@ -388,41 +393,45 @@ __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, I
 	dp1 = sharedDp;
 	// 求和
 	Float sum = F_ZERO;
-	for (int i = laneId; i < k; i += WARP_SIZE)
+	if (warpId == 0)
 	{
-		sum += dp1[i];
-		// if(blockIdx.x == 0 && threadIdx.x / WARP_SIZE == 0)
-		//	CUDA_INFO("k=%d,u=%d,dp[%d]=%.8f,%d", k, u, i, dp1[i], &dp1[i]);
-	}
+		for (int i = laneId; i < k; i += WARP_SIZE)
+		{
+			sum += dp1[i];
+			// if(blockIdx.x == 0 && threadIdx.x / WARP_SIZE == 0)
+			//	CUDA_INFO("k=%d,u=%d,dp[%d]=%.8f,%d", k, u, i, dp1[i], &dp1[i]);
+		}
 
-	// if (blockIdx.x == 0 && threadIdx.x / WARP_SIZE == 0) {
-	//	pr("tid=%d, krpob[%d] = %.4f\n", threadIdx.x, u, sum);
-	// }
-	//  规约求和
-	for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
-	{
-		sum += __shfl_down_sync(SHFL_MASK, sum, offset);
+		// if (blockIdx.x == 0 && threadIdx.x / WARP_SIZE == 0) {
+		//	pr("tid=%d, krpob[%d] = %.4f\n", threadIdx.x, u, sum);
+		// }
+		//  规约求和
+		for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
+		{
+			sum += __shfl_down_sync(SHFL_MASK, sum, offset);
+		}
+		sum = F_ONE - sum;
+		if (sum < F_ZERO)
+			sum = F_ZERO;
+		// if (blockIdx.x == 0 && threadIdx.x == 0) {
+		//	CUDA_INFO("k=%d, kprobs[%d]=%.9f, deg=%d", k, u, sum, deg);
+		// }
+		sum = roundf(sum * 1e6f) / 1e6f;
+
+		// if (laneId == 0)
+		// {
+		// 	// CUDA_INFO("consider k=%d,u=%d,v=%d,p=%.4f", k, u, adj[i], .1);
+		// 	pr("merge %d: ", u);
+		// 	Float ttt = 0.0;
+		// 	for (int i = 0; i < k; ++i)
+		// 	{
+		// 		pr("%.2f ", dp1[i]);
+		// 		ttt += dp1[i];
+		// 	}
+		// 	pr("  RES: %.2f  sum:%.2f", ttt, sum);
+		// 	pr("\n");
+		// }
 	}
-	sum = F_ONE - sum;
-	if (sum < F_ZERO)
-		sum = F_ZERO;
-	// if (blockIdx.x == 0 && threadIdx.x == 0) {
-	//	CUDA_INFO("k=%d, kprobs[%d]=%.9f, deg=%d", k, u, sum, deg);
-	// }
-	sum = roundf(sum * 1e6f) / 1e6f;
-	// if (laneId == 0)
-	// {
-	// 	// CUDA_INFO("consider k=%d,u=%d,v=%d,p=%.4f", k, u, adj[i], .1);
-	// 	pr("merge %d: ", u);
-	// 	Float ttt = 0.0;
-	// 	for (int i = 0; i < k; ++i)
-	// 	{
-	// 		pr("%.2f ", dp1[i]);
-	// 		ttt += dp1[i];
-	// 	}
-	// 	pr("  RES: %.2f  sum:%.2f", ttt, sum);
-	// 	pr("\n");
-	// }
 	return sum;
 }
 
@@ -794,10 +803,11 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				{
 					buffer.gb = globalBuffer2;
 				}
+				int s2 = GetGlobalBufferSize(globalBuffer2);
 				grid.sync();
-				if (GetGlobalBufferSize(globalBuffer2) <= gridDim.x)
+				if (s2 <= gridDim.x)
 				{
-					if (blockIdx.x < GetGlobalBufferSize(globalBuffer2))
+					if (blockIdx.x < s2)
 					{
 						u = globalBuffer2->buffer[blockIdx.x];
 						if (!deleted[u])
@@ -825,7 +835,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						InitGlobalBuffer(globalBuffer2);
 					}
 				}
-				else if (GetGlobalBufferSize(globalBuffer2) > globalWarpNum)
+				else if (s2 > globalWarpNum)
 				{
 					while (GetGlobalBufferSize(globalBuffer2) > 0)
 					{
@@ -863,10 +873,10 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						InitGlobalBuffer(fastBuffer);
 					}
 					grid.sync();
-					while (GetGlobalBufferSize(globalBuffer2) > 0)
+					for (int i = globalWarpId; i < s2; i += globalWarpNum)
 					{
-						num = GlobalBufferPop(globalBuffer2, &u);
-						if (num > 0 && laneId == 0 && !deleted[u])
+						u = globalBuffer2->buffer[i];
+						if (laneId == 0 && !deleted[u])
 						{
 							if (coreDegs[u] <= splitSize * (BLOCK_SIZE / WARP_SIZE))
 							{
@@ -939,6 +949,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						}
 						__syncthreads();
 					}
+					// grid.sync();
 				}
 
 				grid.sync();
