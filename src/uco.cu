@@ -4,7 +4,7 @@ namespace cg = cooperative_groups;
 
 __device__ void blockMergeKprob(int k, Float *sharedDp)
 {
-	const int laneId = threadIdx.x % WARP_SIZE;
+	// const int laneId = threadIdx.x % WARP_SIZE;
 	const int warpId = threadIdx.x / WARP_SIZE;
 	Float *dp1, *dp2, *temp, p;
 
@@ -124,6 +124,109 @@ __device__ Float computeKprob(int u, int k,
 		dp2 = temp;
 		__syncwarp();
 	}
+
+	// 求和
+	Float sum = F_ZERO;
+	for (int i = laneId; i < k; i += WARP_SIZE)
+	{
+		sum += dp1[i];
+		// CUDA_INFO("k=%d,u=%d,dp[%d]=%.4f", k, u, i, dp1[i]);
+	}
+
+	// 规约求和
+	for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
+	{
+		sum += __shfl_down_sync(SHFL_MASK, sum, offset);
+	}
+	sum = F_ONE - sum;
+	if (sum < F_ZERO)
+		sum = F_ZERO;
+	sum = roundf(sum * 1e6f) / 1e6f;
+	return sum;
+}
+
+__device__ Float computeKprobBlock(int u, int k,
+								   int *__restrict__ adj,
+								   int *__restrict__ offs,
+								   Float *__restrict__ probs,
+								   int *__restrict__ coreDegs,
+								   bool *__restrict__ deleted,
+								   Float *sharedDp)
+{
+
+	const int laneId = threadIdx.x % WARP_SIZE;
+	const int warpId = threadIdx.x / WARP_SIZE;
+	const int warpNum = blockDim.x / WARP_SIZE;
+
+	// 拿到动态规划空间
+	Float *dp1 = sharedDp + warpId * 2 * k;
+	Float *dp2 = dp1 + k;
+
+	// 初始化空间
+	if (laneId == 0)
+		dp1[0] = F_ONE;
+	for (int i = laneId + 1; i < k; i += WARP_SIZE)
+	{
+		dp1[i] = F_ZERO;
+	}
+	for (int i = laneId; i < k; i += WARP_SIZE)
+	{
+		dp2[i] = F_ZERO;
+	}
+	__syncwarp();
+
+	Float p, pl, *temp;
+	int right;
+	// 开始dp
+	const int deg = coreDegs[u], off = offs[u];
+
+	// if (laneId == 0) {
+	//	CUDA_INFO("k=%d,u=%d,deg=%d", k, u, deg);
+	// }
+
+	for (int i = warpId; i < deg; i += warpNum)
+	{
+		// if (coreDegs[adj[off + i]] <= 0) continue;
+		//  考虑点 adj[off+i]
+		if (deleted[adj[off + i]])
+		{
+			// pr("deleted %d", i);
+			continue;
+		}
+		p = probs[off + i];
+		pl = F_ONE - p;
+		// if (laneId == 0) {
+		//	CUDA_INFO("consider k=%d,u=%d,v=%d,p=%.4f", k, u, adj[off+i], p);
+		// }
+		right = min(i + 1, k - 1);
+		for (int j = laneId + 1; j <= right; j += WARP_SIZE)
+		{
+			dp2[j] = Fma(dp1[j], pl, dp1[j - 1] * p);
+			// if (laneId == 0) {
+			//	CUDA_INFO("consider k=%d,u=%d,v=%d,dp[%d][%d]=%.4f", k, u, adj[off + i], i,j,dp2[j]);
+			// }
+		}
+		if (laneId == 0)
+		{
+			dp2[0] = dp1[0] * pl;
+			// CUDA_INFO("dp2[0]=%.4f, dp1[0]=%.4f, pl=%.4f", dp2[0], dp1[0], pl);
+			// CUDA_INFO("consider k=%d,u=%d,v=%d,dp[%d][%d]=%.4f", k, u, adj[off + i], i, 0, dp2[0]);
+		}
+
+		temp = dp1;
+		dp1 = dp2;
+		dp2 = temp;
+		__syncwarp();
+	}
+	// 将 dp1 放到指定位置
+	dp2 = sharedDp + warpId * 2 * k;
+	for (int i = laneId; i < k; i += WARP_SIZE)
+	{
+		dp2[i] = dp1[i];
+	}
+	__syncthreads();
+	blockMergeKprob(k, sharedDp);
+	dp1 = sharedDp;
 
 	// 求和
 	Float sum = F_ZERO;
@@ -575,24 +678,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			// 更新 kprob
 			while (GetHybridBufferSize(&buffer) > 0)
 			{
-#ifdef ONCE_POP4
-				valNum = HybridBufferPop4(&buffer, &value4);
-				if (valNum > 0)
-				{
-					for (int i = 0; i < valNum; i++)
-					{
-						u = val4Ptr[i];
-						// CUDA_INFO("lb update node %d", u);
-						temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-						if (laneId == 0)
-						{
-							kprobs[u] = temp;
-							dirty[u] = false;
-							minCurthresWarps[warpId] = min(*minCurthres, temp);
-						}
-					}
-				}
-#else
 				int valNum = HybridBufferPop(&buffer, &value);
 				if (valNum > 0)
 				{
@@ -607,7 +692,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						minCurthresWarps[warpId] = min(*minCurthres, temp);
 					}
 				}
-#endif // ONCE_POP4
 			}
 			grid.sync();
 
@@ -709,46 +793,139 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				if (threadIdx.x == 0)
 				{
 					buffer.gb = globalBuffer2;
-					if (blockIdx.x == 0)
+				}
+				grid.sync();
+				if (GetGlobalBufferSize(globalBuffer2) <= gridDim.x)
+				{
+					if (blockIdx.x < GetGlobalBufferSize(globalBuffer2))
+					{
+						u = globalBuffer2->buffer[blockIdx.x];
+						if (!deleted[u])
+						{
+							// if (threadIdx.x == 0)
+							// 	pr("compute %d\n", u);
+							temp = computeKprobBlock(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
+							if (threadIdx.x == 0)
+							{
+								kprobs[u] = temp;
+								if (temp <= *minCurthres)
+								{
+									GlobalBufferPush(globalBuffer1, u);
+								}
+								else
+								{
+									inQueue[u] = 0;
+								}
+							}
+						}
+					}
+					grid.sync();
+					if (blockIdx.x == 0 && threadIdx.x == 0)
+					{
+						InitGlobalBuffer(globalBuffer2);
+					}
+				}
+				else if (GetGlobalBufferSize(globalBuffer2) > globalWarpNum)
+				{
+					while (GetGlobalBufferSize(globalBuffer2) > 0)
+					{
+						valNum = GlobalBufferPop(globalBuffer2, &value);
+						if (valNum > 0)
+						{
+							u = value;
+							if (!deleted[u])
+							{
+								temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
+								if (laneId == 0)
+								{
+									kprobs[u] = temp;
+									if (temp <= *minCurthres)
+									{
+										GlobalBufferPush(globalBuffer1, u);
+									}
+									else
+									{
+										inQueue[u] = 0;
+									}
+								}
+							}
+						}
+						__syncwarp();
+					}
+				}
+				else
+				{
+					if (threadIdx.x == 0 && blockIdx.x == 0)
 					{
 						InitRefactorBuffer(refactorBuffer);
 						InitStoreBuffer(storeBuffer, k);
 						InitGlobalBuffer(slowBuffer);
 						InitGlobalBuffer(fastBuffer);
 					}
-				}
-				grid.sync();
-				while (GetGlobalBufferSize(globalBuffer2) > 0)
-				{
-					num = GlobalBufferPop(globalBuffer2, &u);
-					if (num > 0 && laneId == 0 && !deleted[u])
+					grid.sync();
+					while (GetGlobalBufferSize(globalBuffer2) > 0)
 					{
-						if (coreDegs[u] <= splitSize * (BLOCK_SIZE / WARP_SIZE))
+						num = GlobalBufferPop(globalBuffer2, &u);
+						if (num > 0 && laneId == 0 && !deleted[u])
 						{
-							GlobalBufferPush(fastBuffer, u);
-						}
-						else
-						{
-							GlobalBufferPush(slowBuffer, u);
+							if (coreDegs[u] <= splitSize * (BLOCK_SIZE / WARP_SIZE))
+							{
+								GlobalBufferPush(fastBuffer, u);
+							}
+							else
+							{
+								GlobalBufferPush(slowBuffer, u);
+							}
 						}
 					}
-				}
-				grid.sync();
-				// 取出Q2里的节点更新
-				for (int t = globalWarpId; t < GetGlobalBufferSize(slowBuffer); t += globalWarpNum)
-				{
-					u = slowBuffer->buffer[t];
-					SplitNeighbors(u, offs, coreDegs, refactorBuffer, splitSize);
-				}
-				grid.sync();
-				// 处理 fast buffer
-				while (GetGlobalBufferSize(fastBuffer) > 0)
-				{
-					num = GlobalBufferPop(fastBuffer, &u);
-					if (num > 0)
+					grid.sync();
+					// 取出Q2里的节点更新
+					for (int t = globalWarpId; t < GetGlobalBufferSize(slowBuffer); t += globalWarpNum)
 					{
-						temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-						if (laneId == 0)
+						u = slowBuffer->buffer[t];
+						SplitNeighbors(u, offs, coreDegs, refactorBuffer, splitSize);
+					}
+					grid.sync();
+					// 处理 fast buffer
+					while (GetGlobalBufferSize(fastBuffer) > 0)
+					{
+						num = GlobalBufferPop(fastBuffer, &u);
+						if (num > 0)
+						{
+							temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
+							if (laneId == 0)
+							{
+								kprobs[u] = temp;
+								if (temp <= *minCurthres)
+								{
+									GlobalBufferPush(globalBuffer1, u);
+								}
+								else
+								{
+									inQueue[u] = 0;
+								}
+							}
+							__syncwarp();
+						}
+					}
+					__syncthreads();
+					// grid.sync();
+					// Q2里的点被分配干净，下面开始运算，首先初始化运算
+					for (int i = blockIdx.x; i < refactorBuffer->tail; i += gridDim.x)
+					{
+						computeIntermediateKprob(refactorBuffer->nodes[i], k, adj, probs, refactorBuffer->begins[i],
+												 refactorBuffer->ends[i], refactorBuffer->indexes[i], deleted, sharedDp, storeBuffer, &storeBufferTail, indexTable);
+					}
+					grid.sync();
+					// ShowIndexTable(indexTable, 10);
+					// ShowStoreBuffer(storeBuffer);
+					// grid.sync();
+					// 然后开始合并操作
+					for (int t = blockIdx.x; t < GetGlobalBufferSize(slowBuffer); t += gridDim.x)
+					{
+						u = globalBuffer2->buffer[t];
+						temp = mergeInermediareKprob(u, k, storeBuffer, indexTable, sharedDp);
+						if (threadIdx.x == 0)
 						{
 							kprobs[u] = temp;
 							if (temp <= *minCurthres)
@@ -760,40 +937,10 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 								inQueue[u] = 0;
 							}
 						}
-						__syncwarp();
+						__syncthreads();
 					}
 				}
-				__syncthreads();
-				// grid.sync();
-				// Q2里的点被分配干净，下面开始运算，首先初始化运算
-				for (int i = blockIdx.x; i < refactorBuffer->tail; i += gridDim.x)
-				{
-					computeIntermediateKprob(refactorBuffer->nodes[i], k, adj, probs, refactorBuffer->begins[i],
-											 refactorBuffer->ends[i], refactorBuffer->indexes[i], deleted, sharedDp, storeBuffer, &storeBufferTail, indexTable);
-				}
-				grid.sync();
-				// ShowIndexTable(indexTable, 10);
-				// ShowStoreBuffer(storeBuffer);
-				// grid.sync();
-				// 然后开始合并操作
-				for (int t = blockIdx.x; t < GetGlobalBufferSize(slowBuffer); t += gridDim.x)
-				{
-					u = globalBuffer2->buffer[t];
-					temp = mergeInermediareKprob(u, k, storeBuffer, indexTable, sharedDp);
-					if (threadIdx.x == 0)
-					{
-						kprobs[u] = temp;
-						if (temp <= *minCurthres)
-						{
-							GlobalBufferPush(globalBuffer1, u);
-						}
-						else
-						{
-							inQueue[u] = 0;
-						}
-					}
-					__syncthreads();
-				}
+
 				grid.sync();
 
 				if (threadIdx.x == 0)
@@ -805,8 +952,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				{
 					*flag = false;
 					InitGlobalBuffer(globalBuffer2);
-					InitGlobalBuffer(slowBuffer);
-					InitGlobalBuffer(fastBuffer);
 				}
 				grid.sync();
 
@@ -846,7 +991,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 
 __device__ void pushUnique2GlobalBuffer(GlobalBuffer *buffer, int *inQueue, int value)
 {
-	bool flag;
+	int flag;
 	do
 	{
 		flag = inQueue[value];

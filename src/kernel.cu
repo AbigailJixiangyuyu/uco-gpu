@@ -96,8 +96,8 @@ int main()
 	deviceInfo();
 
 	// Graph graph("data/DBLP.bin");
-	Graph graph("data/in2.txt");
-	// Graph graph("data/biomine.bin");
+	// Graph graph("data/in2.txt");
+	Graph graph("data/biomine.bin");
 	graph.ShowGraphBreifInfo();
 
 	Timer timer(Timer::TimeUnit::MILLISECONDS);
@@ -121,7 +121,7 @@ int main()
 	SortByCore(graphGpu, graphMetaGpu);
 	CUDA_CHECK(cudaMemcpy(graph.nodes.data(), graphMetaGpu.nodes, graph.vertixNumber * sizeof(int), cudaMemcpyDeviceToHost));
 
-	// graph.kmax = 20;
+	graph.kmax = 32;
 	sharedDynamicSize = BLOCK_SIZE / WARP_SIZE * 2 * graph.kmax * sizeof(Float);
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
@@ -133,8 +133,8 @@ int main()
 	{
 		splitSize = k * 32;
 		// splitSize = 1;
-		if (k % 10 == 1)
-			pr("Current compute k = %d\n", k);
+		// if (k % 10 == 1)
+		pr("Current compute k = %d\n", k);
 
 		// Step1 Ã·»°◊”Õº
 		ClearGraphMetaGpu(graphMetaGpu, graph);
