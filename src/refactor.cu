@@ -55,10 +55,11 @@ void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size)
     }
     offsets[0] = 0;
     const int warpNum = BLOCK_SIZE / WARP_SIZE;
-    // warpNum = 1;
+    // int
     for (int i = 0; i < n; i++)
     {
         offsets[i + 1] = offsets[i] + (degsCpu[i] + size * warpNum - 1) / (size * warpNum);
+        // offsets[i + 1] = offsets[i] + std::max(1, degsCpu[i] / (size * warpNum));
     }
     CUDA_CHECK(cudaMemcpy(indexTable->offsets, offsets, (n + 1) * sizeof(int), cudaMemcpyHostToDevice));
 
@@ -131,18 +132,37 @@ __device__ void SplitNeighbors(int node, int *offsets, int *coreDegs, RefactorBu
     const int laneId = threadIdx.x % WARP_SIZE;
     const int warpNum = BLOCK_SIZE / WARP_SIZE;
     size *= warpNum;
+
+    const int groups = (coreDegs[node] + size - 1) / size;
+    const int base_size = coreDegs[node] / groups;
+    const int remainder = coreDegs[node] % groups;
+
     int left = offsets[node];
     int right = left + coreDegs[node];
-    int index = laneId;
-    int begin = left + index * size;
-    int end;
-    while (begin < right)
+    // int index = laneId;
+    // int begin = left + index * size;
+    int begin, end;
+    for (int i = laneId; i < groups; i += WARP_SIZE)
     {
-        end = min(begin + size, right);
-        RefactorBufferPush(refactorBuffer, node, begin, end, index);
-        index += WARP_SIZE;
-        begin += WARP_SIZE * size;
+        if (i < remainder)
+        {
+            begin = left + i * (size + 1);
+            end = begin + size + 1;
+        }
+        else
+        {
+            begin = left + remainder * (size + 1) + (i - remainder) * size;
+            end = begin + size;
+        }
+        RefactorBufferPush(refactorBuffer, node, begin, end, i);
     }
+    // while (begin < right)
+    // {
+    //     end = min(begin + size, right);
+    //     RefactorBufferPush(refactorBuffer, node, begin, end, index);
+    //     index += WARP_SIZE;
+    //     begin += WARP_SIZE * size;
+    // }
     __syncwarp();
 }
 
