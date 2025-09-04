@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common.h"
+#include <algorithm>
 
 #define REFACTOR_SIZE (1 << 26)
 struct RefactorBuffer
@@ -40,6 +41,7 @@ struct IndexTable
     int indexes[MAXE]; // 索引的存储空间(类似存储图结构的adjs)
 };
 
+// 额外返回一个第 big 大的数
 void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size);
 
 __device__ void ShowIndexTable(IndexTable *indexTable, int n);

@@ -58,6 +58,7 @@ int getMaxBlocks()
 	CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, 0));
 	int maxBlocks = numBlocks * sm_count;
 	maxBlocks = bitFloor(maxBlocks);
+	// maxBlocks = 1;
 	pr("Max cooperative launch blocks: %d\n", maxBlocks);
 	return maxBlocks;
 }
@@ -110,7 +111,7 @@ int main()
 	// Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	// graph.kmax = 3;
+	// graph.kmax = 4;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -129,17 +130,19 @@ int main()
 	// int num; // 记录当前 cores[u]>=k 的节点有几个
 	int splitSize;
 	timer.reset();
+	// int ttt = 0;
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
 		splitSize = k * 32;
 		// splitSize = 1;
-		// if (k % 10 == 1)
-		pr("Current compute k = %d\n", k);
+		if ((k >= 48 && k % 10 == 1) || (k < 48))
+			pr("Current compute k = %d\n", k);
 
 		// Step1 提取子图
 		ClearGraphMetaGpu(graphMetaGpu, graph);
 		graphMetaGpu.num = graph.GetCoreGtNum(k);
-
+		// if (ttt == 10)
+		// 	pr("n= %d\n", graphMetaGpu.num);
 		// Step2 计算子图度数
 		void *argsCoumputeCoreDeg[] = {
 			&k,
@@ -153,7 +156,7 @@ int main()
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCoreDeg, gridDim, blockDim, argsCoumputeCoreDeg));
 
 		ConstructIndexTable(graphMetaGpu.indexTable, graphMetaGpu.coreDegs, graph.vertixNumber, splitSize);
-
+		// pr("k=%d, n=%d, interDeg = %d\n", k, graphMetaGpu.num, interDeg);
 		// Step3 初始化所有的 kprob
 		void *argsComputeAllKprobs[] = {
 			&graphMetaGpu.num,

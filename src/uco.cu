@@ -432,6 +432,7 @@ __device__ Float mergeInermediareKprob(int u, int k, StoreBuffer *storeBuffer, I
 		// 	pr("\n");
 		// }
 	}
+	// __syncthreads();
 	return sum;
 }
 
@@ -786,7 +787,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						for (int j = laneId; j < coreDegs[u]; j += WARP_SIZE)
 						{
 							v = adj[offs[u] + j];
-							if (!deleted[v])
+							if (!deleted[v] && !inQueue[v])
 							{
 								if (lb[v] > *minCurthres)
 									dirty[v] = true;
@@ -887,10 +888,14 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 								GlobalBufferPush(slowBuffer, u);
 							}
 						}
+						__syncwarp();
 					}
 					grid.sync();
+					int ss = GetGlobalBufferSize(slowBuffer);
+					int sf = GetGlobalBufferSize(fastBuffer);
+					grid.sync();
 					// 取出Q2里的节点更新
-					for (int t = globalWarpId; t < GetGlobalBufferSize(slowBuffer); t += globalWarpNum)
+					for (int t = globalWarpId; t < ss; t += globalWarpNum)
 					{
 						u = slowBuffer->buffer[t];
 						SplitNeighbors(u, offs, coreDegs, refactorBuffer, splitSize);
@@ -925,13 +930,14 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 					{
 						computeIntermediateKprob(refactorBuffer->nodes[i], k, adj, probs, refactorBuffer->begins[i],
 												 refactorBuffer->ends[i], refactorBuffer->indexes[i], deleted, sharedDp, storeBuffer, &storeBufferTail, indexTable);
+						__syncthreads();
 					}
 					grid.sync();
 					// ShowIndexTable(indexTable, 10);
 					// ShowStoreBuffer(storeBuffer);
 					// grid.sync();
 					// 然后开始合并操作
-					for (int t = blockIdx.x; t < GetGlobalBufferSize(slowBuffer); t += gridDim.x)
+					for (int t = blockIdx.x; t < ss; t += gridDim.x)
 					{
 						u = globalBuffer2->buffer[t];
 						temp = mergeInermediareKprob(u, k, storeBuffer, indexTable, sharedDp);
@@ -948,6 +954,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 							}
 						}
 						__syncthreads();
+						// grid.sync();
 					}
 					// grid.sync();
 				}
@@ -961,16 +968,16 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 
 				if (blockIdx.x == 0 && threadIdx.x == 0)
 				{
-					*flag = false;
+					*flag = GetGlobalBufferSize(globalBuffer1) > 0;
 					InitGlobalBuffer(globalBuffer2);
 				}
 				grid.sync();
 
-				if (threadIdx.x == 0 && GetHybridBufferSize(&buffer) > 0)
-				{
-					atomicExch(flag, 1);
-				}
-				grid.sync();
+				// if (threadIdx.x == 0 && GetHybridBufferSize(&buffer) > 0)
+				// {
+				// 	atomicExch(flag, 1);
+				// }
+				// grid.sync();
 			}
 			grid.sync();
 
@@ -978,8 +985,8 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			{
 				atomicAdd(remain, -deletedNum);
 				// CUDA_INFO("DELETE %d = %d", deletedNum, *remain);
-				if (*remain < 0)
-					CUDA_INFO("k=%d, delete %d nodes, after remain is %d", k, deletedNum, *remain);
+				// if (*remain < 0)
+				// 	CUDA_INFO("k=%d, delete %d nodes, after remain is %d", k, deletedNum, *remain);
 				deletedNum = 0;
 			}
 			grid.sync();
@@ -1182,6 +1189,7 @@ __device__ bool GlobalBufferPush(GlobalBuffer *buffer, int value)
 		tail = buffer->tail;
 		if (tail >= BUFFER_MASK_GLOBAL)
 		{
+			CUDA_INFO("Error out of range GlobalBuffer");
 			return false;
 		}
 	} while (tail != atomicCAS(&buffer->tail, tail, tail + 1));

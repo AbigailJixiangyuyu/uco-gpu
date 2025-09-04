@@ -26,7 +26,7 @@ __device__ int SharedBufferPop4(SharedBuffer *buffer, int4 *value);
 
 __global__ void TestBuffer();
 
-#define BUFFER_SIZE_GLOBAL (1 << 15)
+#define BUFFER_SIZE_GLOBAL (1 << 18)
 #define BUFFER_MASK_GLOBAL (BUFFER_SIZE_GLOBAL - 1)
 
 struct GlobalBuffer
