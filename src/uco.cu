@@ -923,28 +923,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						}
 						__syncthreads();
 					}
-					// while (GetGlobalBufferSize(fastBuffer) > 0)
-					// {
-					// 	num = GlobalBufferPop(fastBuffer, &u);
-					// 	if (num > 0)
-					// 	{
-					// 		temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-					// 		if (laneId == 0)
-					// 		{
-					// 			kprobs[u] = temp;
-					// 			if (temp <= *minCurthres)
-					// 			{
-					// 				GlobalBufferPush(globalBuffer1, u);
-					// 			}
-					// 			else
-					// 			{
-					// 				inQueue[u] = 0;
-					// 			}
-					// 		}
-					// 		__syncwarp();
-					// 	}
-					// }
-					// __syncthreads();
 					// grid.sync();
 					// Q2里的点被分配干净，下面开始运算，首先初始化运算
 					for (int i = blockIdx.x; i < refactorBuffer->tail; i += gridDim.x)

@@ -7,7 +7,7 @@
 #include "refactor.cuh"
 
 // buffer
-#define BUFFER_SIZE_SHARED (1 << 11)
+#define BUFFER_SIZE_SHARED (1 << 3)
 #define BUFFER_MASK_SHARED (BUFFER_SIZE_SHARED - 1)
 
 // �����ڴ�ռ��ϵĻ�����

@@ -57,7 +57,7 @@ int getMaxBlocks()
 	int sm_count = 0;
 	CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, 0));
 	int maxBlocks = numBlocks * sm_count;
-	maxBlocks = bitFloor(maxBlocks);
+	// maxBlocks = bitFloor(maxBlocks);
 	// maxBlocks = 1;
 	pr("Max cooperative launch blocks: %d\n", maxBlocks);
 	return maxBlocks;
@@ -111,7 +111,7 @@ int main()
 	// Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	// graph.kmax = 4;
+	// graph.kmax = 1280;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
