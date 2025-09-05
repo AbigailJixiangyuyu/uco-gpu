@@ -806,7 +806,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				}
 				int s2 = GetGlobalBufferSize(globalBuffer2);
 				grid.sync();
-				if (s2 <= gridDim.x)
+				if (s2 <= gridDim.x && s2 >= (gridDim.x >> 6))
 				{
 					if (blockIdx.x < s2)
 					{
@@ -902,13 +902,13 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 					}
 					grid.sync();
 					// 处理 fast buffer
-					while (GetGlobalBufferSize(fastBuffer) > 0)
+					for (int i = blockIdx.x; i < GetGlobalBufferSize(fastBuffer); i += gridDim.x)
 					{
-						num = GlobalBufferPop(fastBuffer, &u);
-						if (num > 0)
+						u = fastBuffer->buffer[i];
+						if (!deleted[u])
 						{
-							temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-							if (laneId == 0)
+							temp = computeKprobBlock(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
+							if (threadIdx.x == 0)
 							{
 								kprobs[u] = temp;
 								if (temp <= *minCurthres)
@@ -920,10 +920,31 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 									inQueue[u] = 0;
 								}
 							}
-							__syncwarp();
 						}
+						__syncthreads();
 					}
-					__syncthreads();
+					// while (GetGlobalBufferSize(fastBuffer) > 0)
+					// {
+					// 	num = GlobalBufferPop(fastBuffer, &u);
+					// 	if (num > 0)
+					// 	{
+					// 		temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
+					// 		if (laneId == 0)
+					// 		{
+					// 			kprobs[u] = temp;
+					// 			if (temp <= *minCurthres)
+					// 			{
+					// 				GlobalBufferPush(globalBuffer1, u);
+					// 			}
+					// 			else
+					// 			{
+					// 				inQueue[u] = 0;
+					// 			}
+					// 		}
+					// 		__syncwarp();
+					// 	}
+					// }
+					// __syncthreads();
 					// grid.sync();
 					// Q2里的点被分配干净，下面开始运算，首先初始化运算
 					for (int i = blockIdx.x; i < refactorBuffer->tail; i += gridDim.x)
