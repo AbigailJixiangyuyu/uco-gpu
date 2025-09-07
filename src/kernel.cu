@@ -108,10 +108,10 @@ int main()
 
 	GraphGpu graphGpu;
 	GraphMetaGpu graphMetaGpu;
-	// Float *temp;
+	Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	// graph.kmax = 1280;
+	graph.kmax = 3;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -129,10 +129,19 @@ int main()
 
 	// int num; // 记录当前 cores[u]>=k 的节点有几个
 	int splitSize;
-	timer.reset();
-	// int ttt = 0;
-	for (int k = graph.kmax; k >= MIN_K; --k)
+	int ttt = -1;
+	for (int k = graph.kmax; k >= MIN_K; k)
 	{
+		if (ttt == 0)
+		{
+			--k;
+			timer.reset();
+		}
+		++ttt;
+		if (ttt > 5)
+			break;
+
+		pr("ttt=%d\n", ttt);
 		splitSize = k * 32;
 		// splitSize = 1;
 		if ((k >= 48 && k % 10 == 1) || (k < 48))
@@ -221,9 +230,12 @@ int main()
 		//	break;
 
 		// 保存上一轮的 lb
-		// temp = graphMetaGpu.lb;
-		// graphMetaGpu.lb = graphMetaGpu.result;
-		// graphMetaGpu.result = temp;
+		// if (ttt == 0)
+		// {
+		// 	temp = graphMetaGpu.lb;
+		// 	graphMetaGpu.lb = graphMetaGpu.result;
+		// 	graphMetaGpu.result = temp;
+		// }
 
 		if (k <= tempKmax)
 		{

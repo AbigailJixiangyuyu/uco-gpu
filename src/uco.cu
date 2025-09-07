@@ -680,50 +680,64 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				u = nodes[i];
 				if (!deleted[u] && dirty[u] && lb[u] <= *minCurthres)
 				{
-					HybridBufferPush(&buffer, u);
+					// HybridBufferPush(&buffer, u);
+					GlobalBufferPush(globalBuffer1, u);
 				}
 			}
 			grid.sync();
 
 			// 更新 kprob
-			while (GetHybridBufferSize(&buffer) > 0)
+			// while (GetHybridBufferSize(&buffer) > 0)
+			// {
+			// 	int valNum = HybridBufferPop(&buffer, &value);
+			// 	if (valNum > 0)
+			// 	{
+			// 		u = value;
+
+			// 		temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
+
+			// 		if (laneId == 0)
+			// 		{
+			// 			kprobs[u] = temp;
+			// 			dirty[u] = false;
+			// 			minCurthresWarps[warpId] = min(*minCurthres, temp);
+			// 		}
+			// 	}
+			// }
+			for (int i = blockIdx.x; i < GetGlobalBufferSize(globalBuffer1); i += gridDim.x)
 			{
-				int valNum = HybridBufferPop(&buffer, &value);
-				if (valNum > 0)
+				u = globalBuffer1->buffer[i];
+				temp = computeKprobBlock(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
+				if (threadIdx.x == 0)
 				{
-					u = value;
-
-					temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-
-					if (laneId == 0)
-					{
-						kprobs[u] = temp;
-						dirty[u] = false;
-						minCurthresWarps[warpId] = min(*minCurthres, temp);
-					}
+					kprobs[u] = temp;
+					dirty[u] = false;
+					minCurthresBlock = min(*minCurthres, temp);
 				}
 			}
 			grid.sync();
 
 			// 更新 minCurthres
 			// 当前 block 内部
-			if (warpId == 0)
-			{
-				temp = laneId < warpNum ? minCurthresWarps[laneId] : F_ONE;
-				for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
-				{
-					temp = Fmin(temp, __shfl_down_sync(SHFL_MASK, temp, offset));
-				}
-				if (laneId == 0)
-				{
-					minCurthresBlock = temp;
-				}
-			}
-			__syncthreads();
+			// if (warpId == 0)
+			// {
+			// 	temp = laneId < warpNum ? minCurthresWarps[laneId] : F_ONE;
+			// 	for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
+			// 	{
+			// 		temp = Fmin(temp, __shfl_down_sync(SHFL_MASK, temp, offset));
+			// 	}
+			// 	if (laneId == 0)
+			// 	{
+			// 		minCurthresBlock = temp;
+			// 	}
+			// }
+			// __syncthreads();
 
 			// 找全局
 			if (threadIdx.x == 0)
 			{
+				if (blockIdx.x == 0)
+					InitGlobalBuffer(globalBuffer1);
 				// 因为都为 +float 的数据，都为 IEEE754标准 直接转为 int 比较
 				atomicMin((int *)minCurthres, __float_as_int(minCurthresBlock));
 			}
