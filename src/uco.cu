@@ -476,23 +476,6 @@ __global__ void ComputeAllKprobs(int num, int k,
 	}
 }
 
-__device__ int computeRestNumber(int num, int *__restrict__ nodes, bool *__restrict__ deleted)
-{
-	int cnt = 0;
-	int laneId = threadIdx.x % WARP_SIZE;
-	for (int i = laneId; i < num; i += WARP_SIZE)
-	{
-		if (!deleted[nodes[i]])
-			cnt++;
-	}
-
-	for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
-	{
-		cnt += __shfl_down_sync(SHFL_MASK, cnt, offset);
-	}
-	return cnt;
-}
-
 __global__ void ComputeCurthresByPilling(int num, int k,
 										 int *__restrict__ adj,
 										 int *__restrict__ offs,
@@ -687,23 +670,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			grid.sync();
 
 			// ¸üÐÂ kprob
-			// while (GetHybridBufferSize(&buffer) > 0)
-			// {
-			// 	int valNum = HybridBufferPop(&buffer, &value);
-			// 	if (valNum > 0)
-			// 	{
-			// 		u = value;
-
-			// 		temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-
-			// 		if (laneId == 0)
-			// 		{
-			// 			kprobs[u] = temp;
-			// 			dirty[u] = false;
-			// 			minCurthresWarps[warpId] = min(*minCurthres, temp);
-			// 		}
-			// 	}
-			// }
 			for (int i = blockIdx.x; i < GetGlobalBufferSize(globalBuffer1); i += gridDim.x)
 			{
 				u = globalBuffer1->buffer[i];
@@ -1005,16 +971,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			grid.sync();
 		}
 		// break;
-		/*counter++;
-		if (counter >= 2) break;*/
-		// grid.sync();
-		// if (blockIdx.x == 0 && warpId == 0) {
-		//	int aaa = computeRestNumber(num, nodes, deleted);
-		//	if (laneId == 0 && *remain != aaa) {
-		//		CUDA_INFO("remain=%d, rest=%d", *remain, aaa);
-		//	}
-		// }
-		// grid.sync();
 	}
 }
 

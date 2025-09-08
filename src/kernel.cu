@@ -63,6 +63,22 @@ int getMaxBlocks()
 	return maxBlocks;
 }
 
+size_t getSharedDynamicSize(const int k)
+{
+	int groups = 1;
+	// if (WARP_SIZE / 4 < k && k <= WARP_SIZE / 2)
+	// 	groups = 2;
+	// else if (WARP_SIZE / 8 < k && k <= WARP_SIZE / 4)
+	// 	groups = 4;
+	// else if (WARP_SIZE / 16 < k && k <= WARP_SIZE / 8)
+	// 	groups = 8;
+	// else if (WARP_SIZE / 32 < k && k <= WARP_SIZE / 16)
+	// 	groups = 16;
+	// else if (WARP_SIZE / 32 == k)
+	// 	groups = 1;
+	return BLOCK_SIZE / WARP_SIZE * (2 * k * groups) * sizeof(Float);
+}
+
 // 写入 vector<vector<Float>> 到文件
 void writeToFile(const string &filename, const vector<vector<Float>> &data)
 {
@@ -111,7 +127,7 @@ int main()
 	Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	graph.kmax = 3;
+	graph.kmax = 16;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -123,25 +139,25 @@ int main()
 	SortByCore(graphGpu, graphMetaGpu);
 	CUDA_CHECK(cudaMemcpy(graph.nodes.data(), graphMetaGpu.nodes, graph.vertixNumber * sizeof(int), cudaMemcpyDeviceToHost));
 
-	sharedDynamicSize = BLOCK_SIZE / WARP_SIZE * 2 * graph.kmax * sizeof(Float);
+	sharedDynamicSize = getSharedDynamicSize(graph.kmax); // BLOCK_SIZE / WARP_SIZE * 2 * graph.kmax * sizeof(Float);
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
 
 	// int num; // 记录当前 cores[u]>=k 的节点有几个
 	int splitSize;
-	int ttt = -1;
-	for (int k = graph.kmax; k >= MIN_K; k)
+	timer.reset();
+	// int ttt = -1;
+	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
-		if (ttt == 0)
-		{
-			--k;
-			timer.reset();
-		}
-		++ttt;
-		if (ttt > 5)
-			break;
+		// if (ttt == 0)
+		// {
+		// 	--k;
+		// }
+		// ++ttt;
+		// if (ttt > 5)
+		// 	break;
+		// pr("ttt=%d\n", ttt);
 
-		pr("ttt=%d\n", ttt);
 		splitSize = k * 32;
 		// splitSize = 1;
 		if ((k >= 48 && k % 10 == 1) || (k < 48))
@@ -232,14 +248,14 @@ int main()
 		// 保存上一轮的 lb
 		// if (ttt == 0)
 		// {
-		// 	temp = graphMetaGpu.lb;
-		// 	graphMetaGpu.lb = graphMetaGpu.result;
-		// 	graphMetaGpu.result = temp;
+		temp = graphMetaGpu.lb;
+		graphMetaGpu.lb = graphMetaGpu.result;
+		graphMetaGpu.result = temp;
 		// }
 
 		if (k <= tempKmax)
 		{
-			sharedDynamicSize = BLOCK_SIZE / WARP_SIZE * 2 * k * sizeof(Float);
+			sharedDynamicSize = getSharedDynamicSize(k); // BLOCK_SIZE / WARP_SIZE * 2 * k * sizeof(Float);
 			gridDim.x = getMaxBlocks();
 			tempKmax /= 2;
 		}
