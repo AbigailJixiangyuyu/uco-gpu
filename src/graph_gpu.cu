@@ -139,7 +139,6 @@ void ClearGraphMetaGpu(GraphMetaGpu &dst, Graph &src)
 
 	sz = src.vertixNumber * sizeof(Float);
 	CUDA_CHECK(cudaMemset(dst.kprobs, 0, sz));
-	CUDA_CHECK(cudaMemset(dst.result, 0, sz));
 
 	sz = src.vertixNumber * sizeof(bool);
 	CUDA_CHECK(cudaMemset(dst.deleted, 0, sz));

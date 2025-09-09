@@ -590,6 +590,29 @@ __global__ void Convert2Virtual(int m,
 		virtual2RealMap[real2VirtualMap[i]] = i;
 		real2VirtualMap[i] = -1;
 	}
+	// for (int i = warpLeftM + laneId; i < warpRightM; i += WARP_SIZE)
+	// {
+	// 	dstAdj[i] = srcAdj[i];
+	// }
+
+	// for (int i = warpLeftNum + laneId; i < warpRightNum; i += WARP_SIZE)
+	// {
+	// 	dstNodes[i] = srcNodes[i];
+	// }
+
+	// for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
+	// {
+	// 	dstOffs[i] = srcOffs[i];
+	// 	dstCoreDegs[i] = srcCoreDegs[i];
+	// 	dstKprobs[i] = srcKprobs[i];
+	// 	dstLb[i] = srcLb[i];
+	// }
+	// grid.sync();
+	// for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
+	// {
+	// 	virtual2RealMap[real2VirtualMap[i]] = i;
+	// 	real2VirtualMap[i] = -1;
+	// }
 }
 
 __global__ void ComputeCurthresByPilling(int num, int k,

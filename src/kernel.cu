@@ -204,7 +204,6 @@ int main()
 			&graphMetaGpu.kprobs};
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeAllKprobs, gridDim, blockDim, argsComputeAllKprobs, sharedDynamicSize));
 
-		// CUDA_CHECK(cudaMemcpy(graph.result.data(), graphMetaGpu.kprobs, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 		// 插入功能 -- 替换节点
 		void *argsConvert2Virtual[] = {
 			&graph.edgeNumber,
@@ -225,8 +224,9 @@ int main()
 			&graphMetaGpu.idx,
 			&graphMetaGpu.real2VirtualMap,
 			&graphMetaGpu.virtual2RealMap};
-		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)Convert2Virtual, gridDim, blockDim, argsConvert2Virtual));
+		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)Convert2Virtual, 512, blockDim, argsConvert2Virtual));
 		CUDA_CHECK(cudaMemset(graphMetaGpu.idx, 0, sizeof(int)));
+		CUDA_CHECK(cudaMemset(graphMetaGpu.result, 0, graph.vertixNumber * sizeof(int)));
 
 		// break;
 		// Step4 通过剥离计算结果
@@ -289,7 +289,7 @@ int main()
 		// 	&graphMetaGpu.virtual2RealMap};
 
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
-		CUDA_CHECK(cudaMemcpy(graph.virtual2RealMap.data(), graphMetaGpu.virtual2RealMap, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
+		// CUDA_CHECK(cudaMemcpy(graph.virtual2RealMap.data(), graphMetaGpu.virtual2RealMap, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 
 #ifdef CHECK_RESULT
 		// 结果拷贝过来
@@ -321,12 +321,12 @@ int main()
 		// pr("%lld\n", timer.getTime());
 	}
 
-	FreeGraphGpu(graphGpu);
-	FreeGraphMetaGpu(graphMetaGpu);
-
 	cudaDeviceSynchronize();
 	timer.stop();
 	timer.showInfo();
+
+	FreeGraphGpu(graphGpu);
+	FreeGraphMetaGpu(graphMetaGpu);
 
 #ifdef CHECK_RESULT
 	graph.ShowYitaOrder();

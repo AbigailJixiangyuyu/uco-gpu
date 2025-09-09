@@ -309,7 +309,7 @@ private:
 		}
 		// pr("n=%d m=%d\n", n, m);
 		vertixNumber = n;
-		edgeNumber = m / 2;
+		edgeNumber = m;
 		if (m % 2 != 0)
 		{
 			std::cerr << "EdgeNumber error! m = " << m << std::endl;
