@@ -227,8 +227,8 @@ private:
 	void initSpace()
 	{
 		offs.resize(vertixNumber + 1);
-		adj.resize(edgeNumber * 2);
-		probs.resize(edgeNumber * 2);
+		adj.resize(edgeNumber);
+		probs.resize(edgeNumber);
 		cores.resize(vertixNumber);
 
 		nodes.resize(vertixNumber);
@@ -252,12 +252,13 @@ private:
 
 		std::cin >> vertixNumber >> edgeNumber;
 
+		edgeNumber *= 2;
 		this->initSpace();
 
 		int u, v;
 		Float val;
 		std::unordered_map<int, std::vector<std::pair<int, Float>>> edgeMap;
-		for (int i = 0; i < edgeNumber; i++)
+		for (int i = 0; i < edgeNumber / 2; i++)
 		{
 			std::cin >> u >> v >> val;
 			edgeMap[u].push_back(std::make_pair(v, val));
@@ -284,7 +285,6 @@ private:
 		}
 		offs[vertixNumber] = counter;
 		// pr("%d", counter);
-
 		pr("Current read file is %s\n", filePath);
 	}
 

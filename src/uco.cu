@@ -525,7 +525,7 @@ __global__ void Convert2Virtual(int m,
 	const int laneId = threadIdx.x % WARP_SIZE;
 
 	// 一个 block 要处理的节点数量
-	m *= 2;
+	// m *= 2;
 	const int blockSizeM = (m + gridDim.x - 1) / gridDim.x;
 	const int blockLeftM = blockIdx.x * blockSizeM;
 	const int blockRightM = min(blockLeftM + blockSizeM, m);
