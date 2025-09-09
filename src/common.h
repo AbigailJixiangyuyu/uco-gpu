@@ -23,7 +23,7 @@
 #define WARP_SIZE 32
 
 #define MAX_K 512
-#define MIN_K 9
+#define MIN_K 1
 
 #define POP4 4
 

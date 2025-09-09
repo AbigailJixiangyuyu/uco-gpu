@@ -20,6 +20,7 @@ public:
 	int point; // �α�
 
 	std::vector<Float> result;
+	std::vector<int> virtual2RealMap;
 #ifdef CHECK_RESULT
 	std::vector<std::vector<Float>> yitaOrder;
 #endif // CHECK_RESULT
@@ -204,7 +205,7 @@ public:
 		{
 			if (result[i] != F_ZERO)
 			{
-				yitaOrder[i].push_back(result[i]);
+				yitaOrder[virtual2RealMap[i]].push_back(result[i]);
 			}
 		}
 	}
@@ -232,6 +233,7 @@ private:
 
 		nodes.resize(vertixNumber);
 		result.resize(vertixNumber);
+		virtual2RealMap.resize(vertixNumber);
 		point = -1;
 		kmax = 0;
 
@@ -307,7 +309,13 @@ private:
 		}
 		// pr("n=%d m=%d\n", n, m);
 		vertixNumber = n;
-		edgeNumber = m;
+		edgeNumber = m / 2;
+		if (m % 2 != 0)
+		{
+			std::cerr << "EdgeNumber error! m = " << m << std::endl;
+			std::fclose(in);
+			return;
+		}
 
 		this->initSpace();
 

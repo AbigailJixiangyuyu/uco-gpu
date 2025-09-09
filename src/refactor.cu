@@ -37,7 +37,7 @@ __device__ void InitStoreBuffer(StoreBuffer *buffer, int s)
     // pr("buffer size is set to %d\n", buffer->size);
 }
 
-void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size)
+void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size, int *virtual2RealMap)
 {
     int *degsCpu = new (std::nothrow) int[n];
     if (degsCpu == nullptr)
@@ -58,39 +58,13 @@ void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size)
     // int
     for (int i = 0; i < n; i++)
     {
-        offsets[i + 1] = offsets[i] + (degsCpu[i] + size * warpNum - 1) / (size * warpNum);
+        offsets[i + 1] = offsets[i] + (degsCpu[virtual2RealMap[i]] + size * warpNum - 1) / (size * warpNum);
         // offsets[i + 1] = offsets[i] + std::max(1, degsCpu[i] / (size * warpNum));
     }
     CUDA_CHECK(cudaMemcpy(indexTable->offsets, offsets, (n + 1) * sizeof(int), cudaMemcpyHostToDevice));
 
-    // int left = 0;
-    // int maxx = 0;
-    // for (int right = 0; right < n; ++right)
-    // {
-    //     maxx = std::max(maxx, degsCpu[right]);
-    //     if (degsCpu[right] > 0)
-    //     {
-    //         degsCpu[left] = degsCpu[right];
-    //         ++left;
-    //     }
-    //     // left = std::max(left, degsCpu[right]);
-    // }
-    // for (int i = 0; i < n; i++)
-    // {
-    //     pr("degs[%d] = %d, ", i, degsCpu[i]);
-    // }
-    // int index = left * big;
-    // std::nth_element(degsCpu, degsCpu + index, degsCpu + left);
-    // long long sum = 0;
-    // for (int i = index; i < left; i++)
-    //     sum += degsCpu[i];
-    // index = sum / (left - index);
-    // index = degsCpu[index];
     delete[] degsCpu;
     delete[] offsets;
-
-    // pr("maxDeg=%d, %.2fdeg=%d\n", maxx, big, index);
-    // return index;
 }
 
 __device__ void StoreIntermediateResult(Float *src, int k, StoreBuffer *buffer, int *storeBufferTail, IndexTable *indexTable, int node, int index)
@@ -134,11 +108,11 @@ __device__ void SplitNeighbors(int node, int *offsets, int *coreDegs, RefactorBu
     size *= warpNum;
 
     const int groups = (coreDegs[node] + size - 1) / size;
-    const int base_size = coreDegs[node] / groups;
+    // const int base_size = coreDegs[node] / groups;
     const int remainder = coreDegs[node] % groups;
 
     int left = offsets[node];
-    int right = left + coreDegs[node];
+    // int right = left + coreDegs[node];
     // int index = laneId;
     // int begin = left + index * size;
     int begin, end;

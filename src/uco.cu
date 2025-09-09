@@ -476,6 +476,122 @@ __global__ void ComputeAllKprobs(int num, int k,
 	}
 }
 
+__global__ void InitVirtual2RealMap(int n,
+									int *__restrict__ real2VirtualMap,
+									int *__restrict__ virtual2RealMap)
+{
+	const int warpNum = (blockDim.x + WARP_SIZE - 1) / WARP_SIZE;
+	const int warpId = threadIdx.x / WARP_SIZE;
+	const int laneId = threadIdx.x % WARP_SIZE;
+
+	// 一个 block 要处理的节点数量
+	const int blockSizeN = (n + gridDim.x - 1) / gridDim.x;
+	const int blockLeftN = blockIdx.x * blockSizeN;
+	const int blockRightN = min(blockLeftN + blockSizeN, n);
+
+	// 一个 warp 要处理的节点数量
+	const int warpSizeN = (blockRightN - blockLeftN + warpNum - 1) / warpNum;
+	const int warpLeftN = blockLeftN + warpId * warpSizeN;
+	const int warpRightN = min(warpLeftN + warpSize, blockRightN);
+	for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
+	{
+		real2VirtualMap[i] = i;
+		virtual2RealMap[i] = i;
+	}
+}
+
+__global__ void Convert2Virtual(int m,
+								int *__restrict__ srcAdj,
+								int *__restrict__ dstAdj,
+								int n,
+								int *__restrict__ srcOffs,
+								int *__restrict__ dstOffs,
+								int *__restrict__ srcCoreDegs,
+								int *__restrict__ dstCoreDegs,
+								int *__restrict__ srcKprobs,
+								int *__restrict__ dstKprobs,
+								int *__restrict__ srcLb,
+								int *__restrict__ dstLb,
+								int num,
+								int *__restrict__ srcNodes,
+								int *__restrict__ dstNodes,
+								int *idx,
+								int *__restrict__ real2VirtualMap,
+								int *__restrict__ virtual2RealMap)
+{
+	cg::grid_group grid = cg::this_grid();
+	const int warpNum = (blockDim.x + WARP_SIZE - 1) / WARP_SIZE;
+	const int warpId = threadIdx.x / WARP_SIZE;
+	const int laneId = threadIdx.x % WARP_SIZE;
+
+	// 一个 block 要处理的节点数量
+	m *= 2;
+	const int blockSizeM = (m + gridDim.x - 1) / gridDim.x;
+	const int blockLeftM = blockIdx.x * blockSizeM;
+	const int blockRightM = min(blockLeftM + blockSizeM, m);
+
+	// 一个 warp 要处理的节点数量
+	const int warpSizeM = (blockRightM - blockLeftM + warpNum - 1) / warpNum;
+	const int warpLeftM = blockLeftM + warpId * warpSizeM;
+	const int warpRightM = min(warpLeftM + warpSizeM, blockRightM);
+
+	// 一个 block 要处理的节点数量
+	const int blockSizeN = (n + gridDim.x - 1) / gridDim.x;
+	const int blockLeftN = blockIdx.x * blockSizeN;
+	const int blockRightN = min(blockLeftN + blockSizeN, n);
+
+	// 一个 warp 要处理的节点数量
+	const int warpSizeN = (blockRightN - blockLeftN + warpNum - 1) / warpNum;
+	const int warpLeftN = blockLeftN + warpId * warpSizeN;
+	const int warpRightN = min(warpLeftN + warpSizeN, blockRightN);
+
+	// 一个 block 要处理的节点数量
+	const int blockSizeNum = (num + gridDim.x - 1) / gridDim.x;
+	const int blockLeftNum = blockIdx.x * blockSizeNum;
+	const int blockRightNum = min(blockLeftNum + blockSizeNum, num);
+
+	// 一个 warp 要处理的节点数量
+	const int warpSizeNum = (blockRightNum - blockLeftNum + warpNum - 1) / warpNum;
+	const int warpLeftNum = blockLeftNum + warpId * warpSizeNum;
+	const int warpRightNum = min(warpLeftNum + warpSizeNum, blockRightNum);
+	// pr("n=%d\n", n);
+	int oldIdx;
+	for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
+	{
+		if (real2VirtualMap[i] == -1)
+		{
+			oldIdx = atomicAdd(idx, 1);
+			real2VirtualMap[i] = oldIdx;
+			// pr("real2VirtualMap[%d]=%d\n", i, oldIdx);
+		}
+	}
+	grid.sync();
+
+	for (int i = warpLeftM + laneId; i < warpRightM; i += WARP_SIZE)
+	{
+		dstAdj[i] = real2VirtualMap[srcAdj[i]];
+	}
+
+	for (int i = warpLeftNum + laneId; i < warpRightNum; i += WARP_SIZE)
+	{
+		dstNodes[i] = real2VirtualMap[srcNodes[i]];
+	}
+
+	for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
+	{
+		dstOffs[real2VirtualMap[i]] = srcOffs[i];
+		dstCoreDegs[real2VirtualMap[i]] = srcCoreDegs[i];
+		dstKprobs[real2VirtualMap[i]] = srcKprobs[i];
+		dstLb[real2VirtualMap[virtual2RealMap[i]]] = srcLb[i];
+	}
+	grid.sync();
+	for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
+	{
+		virtual2RealMap[real2VirtualMap[i]] = i;
+		real2VirtualMap[i] = -1;
+	}
+}
+
 __global__ void ComputeCurthresByPilling(int num, int k,
 										 int *__restrict__ adj,
 										 int *__restrict__ offs,
@@ -498,7 +614,10 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 										 RefactorBuffer *refactorBuffer,
 										 StoreBuffer *storeBuffer,
 										 IndexTable *indexTable,
-										 int splitSize)
+										 int splitSize,
+										 int *idx,
+										 int *__restrict__ real2VirtualMap,
+										 int *__restrict__ virtual2RealMap)
 {
 
 	cg::grid_group grid = cg::this_grid();
@@ -757,10 +876,14 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						u = value;
 						if (laneId == 0)
 						{
-							result[u] = *minCurthres;
 							// pr("result[%d]=%.2f\n", u, *minCurthres);
 							deleted[u] = true;
 							atomicAdd(&deletedNum, valNum);
+
+							// 提供给下一轮使用
+							int oldIdx = atomicAdd(idx, 1);
+							real2VirtualMap[virtual2RealMap[u]] = oldIdx;
+							result[u] = *minCurthres;
 							// CUDA_INFO("result[%d]=%.4f", u, *minCurthres);
 						}
 						__syncwarp();
@@ -846,6 +969,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				}
 				else
 				{
+					// pr("Aaaaaaaaaaaaaaaaa\n");
 					if (threadIdx.x == 0 && blockIdx.x == 0)
 					{
 						InitRefactorBuffer(refactorBuffer);
@@ -951,12 +1075,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 					InitGlobalBuffer(globalBuffer2);
 				}
 				grid.sync();
-
-				// if (threadIdx.x == 0 && GetHybridBufferSize(&buffer) > 0)
-				// {
-				// 	atomicExch(flag, 1);
-				// }
-				// grid.sync();
 			}
 			grid.sync();
 
@@ -964,8 +1082,8 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			{
 				atomicAdd(remain, -deletedNum);
 				// CUDA_INFO("DELETE %d = %d", deletedNum, *remain);
-				// if (*remain < 0)
-				// 	CUDA_INFO("k=%d, delete %d nodes, after remain is %d", k, deletedNum, *remain);
+				if (*remain < 0)
+					CUDA_INFO("k=%d, delete %d nodes, after remain is %d", k, deletedNum, *remain);
 				deletedNum = 0;
 			}
 			grid.sync();

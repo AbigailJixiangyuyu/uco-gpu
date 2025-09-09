@@ -112,9 +112,10 @@ int main()
 	// return 0;
 	deviceInfo();
 
+	// Graph graph("data/in.txt");
 	// Graph graph("data/DBLP.bin");
-	// Graph graph("data/in2.txt");
-	Graph graph("data/biomine.bin");
+	Graph graph("data/in2.txt");
+	// Graph graph("data/biomine.bin");
 	graph.ShowGraphBreifInfo();
 
 	Timer timer(Timer::TimeUnit::MILLISECONDS);
@@ -124,10 +125,10 @@ int main()
 
 	GraphGpu graphGpu;
 	GraphMetaGpu graphMetaGpu;
-	Float *temp;
+	// Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	graph.kmax = 16;
+	// graph.kmax = 16;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -143,6 +144,13 @@ int main()
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
 
+	void *argsInitVirtual2RealMap[] = {
+		&graph.vertixNumber,
+		&graphMetaGpu.real2VirtualMap,
+		&graphMetaGpu.virtual2RealMap};
+	CUDA_CHECK(cudaLaunchCooperativeKernel((void *)InitVirtual2RealMap, gridDim, blockDim, argsInitVirtual2RealMap));
+	CUDA_CHECK(cudaMemcpy(graph.virtual2RealMap.data(), graphMetaGpu.virtual2RealMap, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
+
 	// int num; // 记录当前 cores[u]>=k 的节点有几个
 	int splitSize;
 	timer.reset();
@@ -154,7 +162,7 @@ int main()
 		// 	--k;
 		// }
 		// ++ttt;
-		// if (ttt > 5)
+		// if (k < 1)
 		// 	break;
 		// pr("ttt=%d\n", ttt);
 
@@ -180,7 +188,8 @@ int main()
 		};
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCoreDeg, gridDim, blockDim, argsCoumputeCoreDeg));
 
-		ConstructIndexTable(graphMetaGpu.indexTable, graphMetaGpu.coreDegs, graph.vertixNumber, splitSize);
+		ConstructIndexTable(graphMetaGpu.indexTable, graphMetaGpu.coreDegs, graph.vertixNumber, splitSize, graph.virtual2RealMap.data());
+
 		// pr("k=%d, n=%d, interDeg = %d\n", k, graphMetaGpu.num, interDeg);
 		// Step3 初始化所有的 kprob
 		void *argsComputeAllKprobs[] = {
@@ -193,31 +202,48 @@ int main()
 			&graphMetaGpu.nodes,
 			&graphMetaGpu.deleted,
 			&graphMetaGpu.kprobs};
-
-		// void *argsSetDelete[] = {
-		// 	&graphMetaGpu.num,
-		// 	&graphMetaGpu.deleted,
-		// 	&tick};
-
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeAllKprobs, gridDim, blockDim, argsComputeAllKprobs, sharedDynamicSize));
 
 		// CUDA_CHECK(cudaMemcpy(graph.result.data(), graphMetaGpu.kprobs, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
+		// 插入功能 -- 替换节点
+		void *argsConvert2Virtual[] = {
+			&graph.edgeNumber,
+			&graphGpu.adj,
+			&graphGpu.virtualAdj,
+			&graph.vertixNumber,
+			&graphGpu.offs,
+			&graphGpu.virtualOffs,
+			&graphMetaGpu.coreDegs,
+			&graphMetaGpu.virtualCoreDegs,
+			&graphMetaGpu.kprobs,
+			&graphMetaGpu.virtualKprobs,
+			&graphMetaGpu.result,
+			&graphMetaGpu.virtualLb,
+			&graphMetaGpu.num,
+			&graphMetaGpu.nodes,
+			&graphMetaGpu.virtualNodes,
+			&graphMetaGpu.idx,
+			&graphMetaGpu.real2VirtualMap,
+			&graphMetaGpu.virtual2RealMap};
+		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)Convert2Virtual, gridDim, blockDim, argsConvert2Virtual));
+		CUDA_CHECK(cudaMemset(graphMetaGpu.idx, 0, sizeof(int)));
 
+		// break;
 		// Step4 通过剥离计算结果
 		CUDA_CHECK(cudaMemcpy(graphMetaGpu.remain, &graphMetaGpu.num, sizeof(int), cudaMemcpyHostToDevice));
 		void *argsComputeCurthresByPilling[] = {
 			&graphMetaGpu.num,
 			&k,
-			&graphGpu.adj,
-			&graphGpu.offs,
+			&graphGpu.virtualAdj,
+			&graphGpu.virtualOffs,
 			&graphGpu.probs,
-			&graphMetaGpu.coreDegs,
-			&graphMetaGpu.nodes,
+			&graphMetaGpu.virtualCoreDegs,
+			&graphMetaGpu.virtualNodes,
 			&graphMetaGpu.deleted,
 			&graphMetaGpu.inQueue,
-			&graphMetaGpu.kprobs,
+			&graphMetaGpu.virtualKprobs,
 			&graphMetaGpu.result,
-			&graphMetaGpu.lb,
+			&graphMetaGpu.virtualLb,
 			&graphMetaGpu.dirty,
 			&graphMetaGpu.minCurthres,
 			&graphMetaGpu.remain,
@@ -229,15 +255,47 @@ int main()
 			&graphMetaGpu.refactorBuffer,
 			&graphMetaGpu.storeBuffer,
 			&graphMetaGpu.indexTable,
-			&splitSize};
+			&splitSize,
+			&graphMetaGpu.idx,
+			&graphMetaGpu.real2VirtualMap,
+			&graphMetaGpu.virtual2RealMap};
+		// void *argsComputeCurthresByPilling[] = {
+		// 	&graphMetaGpu.num,
+		// 	&k,
+		// 	&graphGpu.adj,
+		// 	&graphGpu.offs,
+		// 	&graphGpu.probs,
+		// 	&graphMetaGpu.coreDegs,
+		// 	&graphMetaGpu.nodes,
+		// 	&graphMetaGpu.deleted,
+		// 	&graphMetaGpu.inQueue,
+		// 	&graphMetaGpu.kprobs,
+		// 	&graphMetaGpu.result,
+		// 	&graphMetaGpu.lb,
+		// 	&graphMetaGpu.dirty,
+		// 	&graphMetaGpu.minCurthres,
+		// 	&graphMetaGpu.remain,
+		// 	&graphMetaGpu.flag,
+		// 	&graphMetaGpu.globalBuffer1,
+		// 	&graphMetaGpu.globalBuffer2,
+		// 	&graphMetaGpu.fastBuffer,
+		// 	&graphMetaGpu.slowBuffer,
+		// 	&graphMetaGpu.refactorBuffer,
+		// 	&graphMetaGpu.storeBuffer,
+		// 	&graphMetaGpu.indexTable,
+		// 	&splitSize,
+		// 	&graphMetaGpu.idx,
+		// 	&graphMetaGpu.real2VirtualMap,
+		// 	&graphMetaGpu.virtual2RealMap};
 
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
+		CUDA_CHECK(cudaMemcpy(graph.virtual2RealMap.data(), graphMetaGpu.virtual2RealMap, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 
+#ifdef CHECK_RESULT
 		// 结果拷贝过来
 		CUDA_CHECK(cudaMemcpy(graph.result.data(), graphMetaGpu.result, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 		// graph.ShowResult(k, false);
 
-#ifdef CHECK_RESULT
 		graph.Copy2YitaOrder();
 #endif // CHECK_RESULT
 
@@ -248,9 +306,9 @@ int main()
 		// 保存上一轮的 lb
 		// if (ttt == 0)
 		// {
-		temp = graphMetaGpu.lb;
-		graphMetaGpu.lb = graphMetaGpu.result;
-		graphMetaGpu.result = temp;
+		// temp = graphMetaGpu.lb;
+		// graphMetaGpu.lb = graphMetaGpu.result;
+		// graphMetaGpu.result = temp;
 		// }
 
 		if (k <= tempKmax)
