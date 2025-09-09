@@ -128,7 +128,7 @@ int main()
 	// Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	// graph.kmax = 16;
+	// graph.kmax = 4;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -140,7 +140,7 @@ int main()
 	SortByCore(graphGpu, graphMetaGpu);
 	CUDA_CHECK(cudaMemcpy(graph.nodes.data(), graphMetaGpu.nodes, graph.vertixNumber * sizeof(int), cudaMemcpyDeviceToHost));
 
-	sharedDynamicSize = getSharedDynamicSize(graph.kmax); // BLOCK_SIZE / WARP_SIZE * 2 * graph.kmax * sizeof(Float);
+	sharedDynamicSize = getSharedDynamicSize(graph.kmax);
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
 

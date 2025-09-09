@@ -310,12 +310,12 @@ private:
 		// pr("n=%d m=%d\n", n, m);
 		vertixNumber = n;
 		edgeNumber = m;
-		if (m % 2 != 0)
-		{
-			std::cerr << "EdgeNumber error! m = " << m << std::endl;
-			std::fclose(in);
-			return;
-		}
+		// if (m % 2 != 0)
+		// {
+		// 	std::cerr << "EdgeNumber error! m = " << m << std::endl;
+		// 	std::fclose(in);
+		// 	return;
+		// }
 
 		this->initSpace();
 
