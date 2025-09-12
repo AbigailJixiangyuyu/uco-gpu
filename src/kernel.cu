@@ -59,7 +59,7 @@ int getMaxBlocks()
 	CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, 0));
 	int maxBlocks = numBlocks * sm_count;
 	// maxBlocks = bitFloor(maxBlocks);
-	maxBlocks = 1;
+	// maxBlocks = 1;
 	pr("Max cooperative launch blocks: %d\n", maxBlocks);
 	return maxBlocks;
 }
@@ -119,9 +119,9 @@ int main()
 	// return 0;
 	deviceInfo();
 
-	Graph graph("data/in.txt");
+	// Graph graph("data/in.txt");
 	// Graph graph("data/DBLP.bin");
-	// Graph graph("data/in2.txt");
+	Graph graph("data/in2.txt");
 	// Graph graph("data/biomine.bin");
 	graph.ShowGraphBreifInfo();
 
@@ -135,7 +135,7 @@ int main()
 	Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	graph.kmax = 1;
+	// graph.kmax = 1;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
