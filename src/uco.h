@@ -109,10 +109,10 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 										 RefactorBuffer *refactorBuffer,
 										 StoreBuffer *storeBuffer,
 										 IndexTable *indexTable,
-										 int splitSize,
-										 int *idx,
-										 int *__restrict__ real2VirtualMap,
-										 int *__restrict__ virtual2RealMap);
+										 int splitSize); //,
+														 //  int *idx,
+														 //  int *__restrict__ real2VirtualMap,
+														 //  int *__restrict__ virtual2RealMap);
 
 __global__ void Convert2Virtual(int m,
 								int *__restrict__ srcAdj,

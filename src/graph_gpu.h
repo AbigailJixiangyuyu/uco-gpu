@@ -15,8 +15,6 @@ struct GraphGpu
 	int *offs, *adj; // 图结构
 	Float *probs;	 // 边概率
 
-	int *virtualOffs, *virtualAdj;
-
 	int *cores; // k-core的运算结果
 	int n, kmax;
 };
@@ -48,10 +46,6 @@ struct GraphMetaGpu
 	RefactorBuffer *refactorBuffer; // 存储 慢队列的分割结果
 	StoreBuffer *storeBuffer;		// 存储 每段计算之后的结果
 	IndexTable *indexTable;			// 索引表，用于后续合并时寻址
-
-	int *virtualCoreDegs, *virtualKprobs, *virtualLb, *virtualNodes;
-	int *idx;
-	int *real2VirtualMap, *virtual2RealMap;
 };
 
 void InitGraphGpu(GraphGpu &dst, Graph &src);

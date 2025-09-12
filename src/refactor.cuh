@@ -42,7 +42,7 @@ struct IndexTable
 };
 
 // 额外返回一个第 big 大的数
-void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size, int *virtual2RealMap);
+void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size);
 
 __device__ void ShowIndexTable(IndexTable *indexTable, int n);
 

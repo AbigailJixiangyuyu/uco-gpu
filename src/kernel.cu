@@ -18,13 +18,13 @@ size_t sharedDynamicSize;
 
 void deviceInfo()
 {
-	// »ñÈ¡µ±Ç°Éè±¸ ID
+	// ï¿½ï¿½È¡ï¿½ï¿½Ç°ï¿½è±¸ ID
 	CUDA_CHECK(cudaGetDevice(&device));
 
 	cudaDeviceProp prop;
 	CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
 
-	// Êä³öÉè±¸Ãû³Æ
+	// ï¿½ï¿½ï¿½ï¿½è±¸ï¿½ï¿½ï¿½ï¿½
 	// std::cout << "Current GPU"<< device << ": " << prop.name << std::endl;
 	pr("Current GPU%d:%s\n", device, prop.name);
 	pr("Max threads per block: %d\n", prop.maxThreadsPerBlock);
@@ -39,7 +39,7 @@ inline int bitFloor(int x)
 {
 	// return 1;
 	if (x <= 0)
-		return 0; // ¸ºÊýºÍ0Ö±½Ó·µ»Ø0
+		return 0; // ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½0Ö±ï¿½Ó·ï¿½ï¿½ï¿½0
 	unsigned int n = static_cast<unsigned int>(x);
 	n |= (n >> 1);
 	n |= (n >> 2);
@@ -79,7 +79,7 @@ size_t getSharedDynamicSize(const int k)
 	return BLOCK_SIZE / WARP_SIZE * (2 * k * groups) * sizeof(Float);
 }
 
-// Ð´Èë vector<vector<Float>> µ½ÎÄ¼þ
+// Ð´ï¿½ï¿½ vector<vector<Float>> ï¿½ï¿½ï¿½Ä¼ï¿½
 void writeToFile(const string &filename, const vector<vector<Float>> &data)
 {
 	ofstream out(filename, ios::binary);
@@ -89,7 +89,7 @@ void writeToFile(const string &filename, const vector<vector<Float>> &data)
 		return;
 	}
 
-	// Ð´ÈëÐÐÊýºÍÁÐÊý
+	// Ð´ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
 	size_t rows = data.size();
 	out.write(reinterpret_cast<const char *>(&rows), sizeof(size_t));
 	for (const auto &row : data)
@@ -125,10 +125,10 @@ int main()
 
 	GraphGpu graphGpu;
 	GraphMetaGpu graphMetaGpu;
-	// Float *temp;
+	Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	// graph.kmax = 4;
+	graph.kmax = 16;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -136,7 +136,9 @@ int main()
 	// return 0;
 	InitGraphMetaGpu(graphMetaGpu, graph);
 
-	// ¸ù¾Ý core ÖµÅÅÐò
+	timer.reset();
+
+	// ï¿½ï¿½ï¿½ï¿½ core Öµï¿½ï¿½ï¿½ï¿½
 	SortByCore(graphGpu, graphMetaGpu);
 	CUDA_CHECK(cudaMemcpy(graph.nodes.data(), graphMetaGpu.nodes, graph.vertixNumber * sizeof(int), cudaMemcpyDeviceToHost));
 
@@ -144,39 +146,22 @@ int main()
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
 
-	void *argsInitVirtual2RealMap[] = {
-		&graph.vertixNumber,
-		&graphMetaGpu.real2VirtualMap,
-		&graphMetaGpu.virtual2RealMap};
-	CUDA_CHECK(cudaLaunchCooperativeKernel((void *)InitVirtual2RealMap, gridDim, blockDim, argsInitVirtual2RealMap));
-	CUDA_CHECK(cudaMemcpy(graph.virtual2RealMap.data(), graphMetaGpu.virtual2RealMap, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
-
-	// int num; // ¼ÇÂ¼µ±Ç° cores[u]>=k µÄ½ÚµãÓÐ¼¸¸ö
+	// int num; // ï¿½ï¿½Â¼ï¿½ï¿½Ç° cores[u]>=k ï¿½Ä½Úµï¿½ï¿½Ð¼ï¿½ï¿½ï¿½
 	int splitSize;
-	timer.reset();
-	// int ttt = -1;
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
-		// if (ttt == 0)
-		// {
-		// 	--k;
-		// }
-		// ++ttt;
-		// if (k < 1)
-		// 	break;
-		// pr("ttt=%d\n", ttt);
 
 		splitSize = k * 32;
 		// splitSize = 1;
 		if ((k >= 48 && k % 10 == 1) || (k < 48))
 			pr("Current compute k = %d\n", k);
 
-		// Step1 ÌáÈ¡×ÓÍ¼
+		// Step1 ï¿½ï¿½È¡ï¿½ï¿½Í¼
 		ClearGraphMetaGpu(graphMetaGpu, graph);
 		graphMetaGpu.num = graph.GetCoreGtNum(k);
 		// if (ttt == 10)
 		// 	pr("n= %d\n", graphMetaGpu.num);
-		// Step2 ¼ÆËã×ÓÍ¼¶ÈÊý
+		// Step2 ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½Í¼ï¿½ï¿½ï¿½ï¿½
 		void *argsCoumputeCoreDeg[] = {
 			&k,
 			&graphMetaGpu.num,
@@ -188,10 +173,10 @@ int main()
 		};
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCoreDeg, gridDim, blockDim, argsCoumputeCoreDeg));
 
-		ConstructIndexTable(graphMetaGpu.indexTable, graphMetaGpu.coreDegs, graph.vertixNumber, splitSize, graph.virtual2RealMap.data());
+		ConstructIndexTable(graphMetaGpu.indexTable, graphMetaGpu.coreDegs, graph.vertixNumber, splitSize); //, graph.virtual2RealMap.data());
 
 		// pr("k=%d, n=%d, interDeg = %d\n", k, graphMetaGpu.num, interDeg);
-		// Step3 ³õÊ¼»¯ËùÓÐµÄ kprob
+		// Step3 ï¿½ï¿½Ê¼ï¿½ï¿½ï¿½ï¿½ï¿½Ðµï¿½ kprob
 		void *argsComputeAllKprobs[] = {
 			&graphMetaGpu.num,
 			&k,
@@ -204,46 +189,23 @@ int main()
 			&graphMetaGpu.kprobs};
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeAllKprobs, gridDim, blockDim, argsComputeAllKprobs, sharedDynamicSize));
 
-		// ²åÈë¹¦ÄÜ -- Ìæ»»½Úµã
-		void *argsConvert2Virtual[] = {
-			&graph.edgeNumber,
-			&graphGpu.adj,
-			&graphGpu.virtualAdj,
-			&graph.vertixNumber,
-			&graphGpu.offs,
-			&graphGpu.virtualOffs,
-			&graphMetaGpu.coreDegs,
-			&graphMetaGpu.virtualCoreDegs,
-			&graphMetaGpu.kprobs,
-			&graphMetaGpu.virtualKprobs,
-			&graphMetaGpu.result,
-			&graphMetaGpu.virtualLb,
-			&graphMetaGpu.num,
-			&graphMetaGpu.nodes,
-			&graphMetaGpu.virtualNodes,
-			&graphMetaGpu.idx,
-			&graphMetaGpu.real2VirtualMap,
-			&graphMetaGpu.virtual2RealMap};
-		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)Convert2Virtual, 512, blockDim, argsConvert2Virtual));
-		CUDA_CHECK(cudaMemset(graphMetaGpu.idx, 0, sizeof(int)));
-		CUDA_CHECK(cudaMemset(graphMetaGpu.result, 0, graph.vertixNumber * sizeof(int)));
+		CUDA_CHECK(cudaMemset(graphMetaGpu.result, 0, graph.vertixNumber * sizeof(Float)));
 
-		// break;
-		// Step4 Í¨¹ý°þÀë¼ÆËã½á¹û
+		// Step4 Í¨ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
 		CUDA_CHECK(cudaMemcpy(graphMetaGpu.remain, &graphMetaGpu.num, sizeof(int), cudaMemcpyHostToDevice));
 		void *argsComputeCurthresByPilling[] = {
 			&graphMetaGpu.num,
 			&k,
-			&graphGpu.virtualAdj,
-			&graphGpu.virtualOffs,
+			&graphGpu.adj,
+			&graphGpu.offs,
 			&graphGpu.probs,
-			&graphMetaGpu.virtualCoreDegs,
-			&graphMetaGpu.virtualNodes,
+			&graphMetaGpu.coreDegs,
+			&graphMetaGpu.nodes,
 			&graphMetaGpu.deleted,
 			&graphMetaGpu.inQueue,
-			&graphMetaGpu.virtualKprobs,
+			&graphMetaGpu.kprobs,
 			&graphMetaGpu.result,
-			&graphMetaGpu.virtualLb,
+			&graphMetaGpu.lb,
 			&graphMetaGpu.dirty,
 			&graphMetaGpu.minCurthres,
 			&graphMetaGpu.remain,
@@ -255,61 +217,22 @@ int main()
 			&graphMetaGpu.refactorBuffer,
 			&graphMetaGpu.storeBuffer,
 			&graphMetaGpu.indexTable,
-			&splitSize,
-			&graphMetaGpu.idx,
-			&graphMetaGpu.real2VirtualMap,
-			&graphMetaGpu.virtual2RealMap};
-		// void *argsComputeCurthresByPilling[] = {
-		// 	&graphMetaGpu.num,
-		// 	&k,
-		// 	&graphGpu.adj,
-		// 	&graphGpu.offs,
-		// 	&graphGpu.probs,
-		// 	&graphMetaGpu.coreDegs,
-		// 	&graphMetaGpu.nodes,
-		// 	&graphMetaGpu.deleted,
-		// 	&graphMetaGpu.inQueue,
-		// 	&graphMetaGpu.kprobs,
-		// 	&graphMetaGpu.result,
-		// 	&graphMetaGpu.lb,
-		// 	&graphMetaGpu.dirty,
-		// 	&graphMetaGpu.minCurthres,
-		// 	&graphMetaGpu.remain,
-		// 	&graphMetaGpu.flag,
-		// 	&graphMetaGpu.globalBuffer1,
-		// 	&graphMetaGpu.globalBuffer2,
-		// 	&graphMetaGpu.fastBuffer,
-		// 	&graphMetaGpu.slowBuffer,
-		// 	&graphMetaGpu.refactorBuffer,
-		// 	&graphMetaGpu.storeBuffer,
-		// 	&graphMetaGpu.indexTable,
-		// 	&splitSize,
-		// 	&graphMetaGpu.idx,
-		// 	&graphMetaGpu.real2VirtualMap,
-		// 	&graphMetaGpu.virtual2RealMap};
+			&splitSize};
 
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
 		// CUDA_CHECK(cudaMemcpy(graph.virtual2RealMap.data(), graphMetaGpu.virtual2RealMap, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 
 #ifdef CHECK_RESULT
-		// ½á¹û¿½±´¹ýÀ´
+		// ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½ï¿½
 		CUDA_CHECK(cudaMemcpy(graph.result.data(), graphMetaGpu.result, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 		// graph.ShowResult(k, false);
 
 		graph.Copy2YitaOrder();
 #endif // CHECK_RESULT
 
-		// pr("k = %d num has %d\n", k, graphMetaGpu.num);
-		// if (k<=32)
-		//	break;
-
-		// ±£´æÉÏÒ»ÂÖµÄ lb
-		// if (ttt == 0)
-		// {
-		// temp = graphMetaGpu.lb;
-		// graphMetaGpu.lb = graphMetaGpu.result;
-		// graphMetaGpu.result = temp;
-		// }
+		temp = graphMetaGpu.lb;
+		graphMetaGpu.lb = graphMetaGpu.result;
+		graphMetaGpu.result = temp;
 
 		if (k <= tempKmax)
 		{
@@ -318,7 +241,6 @@ int main()
 			tempKmax /= 2;
 		}
 		// break;
-		// pr("%lld\n", timer.getTime());
 	}
 
 	cudaDeviceSynchronize();

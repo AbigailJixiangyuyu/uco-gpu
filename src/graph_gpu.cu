@@ -8,12 +8,10 @@ void InitGraphGpu(GraphGpu &dst, Graph &src)
 	sz = src.offs.size() * sizeof(int);
 	CUDA_CHECK(cudaMalloc((void **)&dst.offs, sz));
 	CUDA_CHECK(cudaMemcpy(dst.offs, src.offs.data(), sz, cudaMemcpyHostToDevice));
-	CUDA_CHECK(cudaMalloc((void **)&dst.virtualOffs, sz));
 
 	sz = src.adj.size() * sizeof(int);
 	CUDA_CHECK(cudaMalloc((void **)&dst.adj, sz));
 	CUDA_CHECK(cudaMemcpy(dst.adj, src.adj.data(), sz, cudaMemcpyHostToDevice));
-	CUDA_CHECK(cudaMalloc((void **)&dst.virtualAdj, sz));
 
 	sz = src.probs.size() * sizeof(Float);
 	CUDA_CHECK(cudaMalloc((void **)&dst.probs, sz));
@@ -33,9 +31,6 @@ void FreeGraphGpu(GraphGpu &graph)
 	CUDA_CHECK(cudaFree(graph.adj));
 	CUDA_CHECK(cudaFree(graph.probs));
 	CUDA_CHECK(cudaFree(graph.cores));
-
-	CUDA_CHECK(cudaFree(graph.virtualOffs));
-	CUDA_CHECK(cudaFree(graph.virtualAdj));
 }
 
 void InitGraphMetaGpu(GraphMetaGpu &dst, Graph &src)
@@ -54,11 +49,6 @@ void InitGraphMetaGpu(GraphMetaGpu &dst, Graph &src)
 	CUDA_CHECK(cudaMemset(dst.coreDegs, 0, sz));
 	CUDA_CHECK(cudaMalloc((void **)&dst.inQueue, sz));
 	CUDA_CHECK(cudaMemset(dst.inQueue, 0, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.virtualCoreDegs, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.real2VirtualMap, sz));
-	CUDA_CHECK(cudaMemset(dst.real2VirtualMap, -1, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.virtual2RealMap, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.virtualNodes, sz));
 
 	sz = src.vertixNumber * sizeof(bool);
 	CUDA_CHECK(cudaMalloc((void **)&dst.deleted, sz));
@@ -74,8 +64,6 @@ void InitGraphMetaGpu(GraphMetaGpu &dst, Graph &src)
 	CUDA_CHECK(cudaMemset(dst.result, 0, sz));
 	CUDA_CHECK(cudaMalloc((void **)&dst.lb, sz));
 	CUDA_CHECK(cudaMemset(dst.lb, 0, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.virtualKprobs, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.virtualLb, sz));
 
 	sz = sizeof(Float);
 	CUDA_CHECK(cudaMalloc((void **)&dst.minCurthres, sz));
@@ -86,8 +74,6 @@ void InitGraphMetaGpu(GraphMetaGpu &dst, Graph &src)
 	CUDA_CHECK(cudaMemset(dst.remain, 0, sz));
 	CUDA_CHECK(cudaMalloc((void **)&dst.flag, sz));
 	CUDA_CHECK(cudaMemset(dst.flag, 0, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.idx, sz));
-	CUDA_CHECK(cudaMemset(dst.idx, 0, sz));
 
 	sz = sizeof(GlobalBuffer);
 	CUDA_CHECK(cudaMalloc((void **)&dst.globalBuffer1, sz));
@@ -121,14 +107,6 @@ void FreeGraphMetaGpu(GraphMetaGpu &meta)
 
 	CUDA_CHECK(cudaFree(meta.globalBuffer1));
 	CUDA_CHECK(cudaFree(meta.globalBuffer2));
-
-	CUDA_CHECK(cudaFree(meta.virtualCoreDegs));
-	CUDA_CHECK(cudaFree(meta.virtualKprobs));
-	CUDA_CHECK(cudaFree(meta.virtualLb));
-	CUDA_CHECK(cudaFree(meta.virtualNodes));
-	CUDA_CHECK(cudaFree(meta.idx));
-	CUDA_CHECK(cudaFree(meta.real2VirtualMap));
-	CUDA_CHECK(cudaFree(meta.virtual2RealMap));
 }
 
 void ClearGraphMetaGpu(GraphMetaGpu &dst, Graph &src)

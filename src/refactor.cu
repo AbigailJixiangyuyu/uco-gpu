@@ -37,7 +37,7 @@ __device__ void InitStoreBuffer(StoreBuffer *buffer, int s)
     // pr("buffer size is set to %d\n", buffer->size);
 }
 
-void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size, int *virtual2RealMap)
+void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size)
 {
     int *degsCpu = new (std::nothrow) int[n];
     if (degsCpu == nullptr)
@@ -58,8 +58,8 @@ void ConstructIndexTable(IndexTable *indexTable, int *degs, int n, int size, int
     // int
     for (int i = 0; i < n; i++)
     {
-        offsets[i + 1] = offsets[i] + (degsCpu[virtual2RealMap[i]] + size * warpNum - 1) / (size * warpNum);
-        // offsets[i + 1] = offsets[i] + (degsCpu[i] + size * warpNum - 1) / (size * warpNum);
+        // offsets[i + 1] = offsets[i] + (degsCpu[virtual2RealMap[i]] + size * warpNum - 1) / (size * warpNum);
+        offsets[i + 1] = offsets[i] + (degsCpu[i] + size * warpNum - 1) / (size * warpNum);
         // offsets[i + 1] = offsets[i] + std::max(1, degsCpu[i] / (size * warpNum));
     }
     CUDA_CHECK(cudaMemcpy(indexTable->offsets, offsets, (n + 1) * sizeof(int), cudaMemcpyHostToDevice));
