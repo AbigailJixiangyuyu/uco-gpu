@@ -2,7 +2,7 @@
 #include <iostream>
 #include <cuda_runtime.h>
 
-// #define CHECK_RESULT
+#define CHECK_RESULT
 // #define ONCE_POP4
 // #define TEST_TIME
 #define CLOCK_RATE 1455000.0f
@@ -17,8 +17,8 @@
 #define Fma fmaf
 #define Fmin fminf
 
-#define BLOCK_NUM 64
-#define BLOCK_SIZE 128 // 修改时注意共享内存容量
+// #define BLOCK_NUM 64
+#define BLOCK_SIZE 32 // 修改时注意共享内存容量
 
 #define WARP_SIZE 32
 

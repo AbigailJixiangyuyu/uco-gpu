@@ -64,6 +64,15 @@ __device__ Float computeKprob(int u, int k,
 							  bool *__restrict__ deleted,
 							  Float *sharedDp);
 
+__device__ Float computeKprob16(int u, int k,
+								int *__restrict__ adj,
+								int *__restrict__ offs,
+								Float *__restrict__ probs,
+								int *__restrict__ coreDegs,
+								bool *__restrict__ deleted,
+								Float *sharedDp,
+								int groups);
+
 __device__ void computeIntermediateKprob(int u, int k,
 										 int *__restrict__ adj,
 										 Float *__restrict__ probs,
@@ -85,7 +94,8 @@ __global__ void ComputeAllKprobs(int num, int k,
 								 int *__restrict__ coreDegs,
 								 int *__restrict__ nodes,
 								 bool *__restrict__ deleted,
-								 Float *__restrict__ kprobs);
+								 Float *__restrict__ kprobs,
+								 int groups);
 
 __global__ void ComputeCurthresByPilling(int num, int k,
 										 int *__restrict__ adj,
@@ -109,30 +119,4 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 										 RefactorBuffer *refactorBuffer,
 										 StoreBuffer *storeBuffer,
 										 IndexTable *indexTable,
-										 int splitSize); //,
-														 //  int *idx,
-														 //  int *__restrict__ real2VirtualMap,
-														 //  int *__restrict__ virtual2RealMap);
-
-__global__ void Convert2Virtual(int m,
-								int *__restrict__ srcAdj,
-								int *__restrict__ dstAdj,
-								int n,
-								int *__restrict__ srcOffs,
-								int *__restrict__ dstOffs,
-								int *__restrict__ srcCoreDegs,
-								int *__restrict__ dstCoreDegs,
-								int *__restrict__ srcKprobs,
-								int *__restrict__ dstKprobs,
-								int *__restrict__ srcLb,
-								int *__restrict__ dstLb,
-								int num,
-								int *__restrict__ srcNodes,
-								int *__restrict__ dstNodes,
-								int *idx,
-								int *__restrict__ real2VirtualMap,
-								int *__restrict__ virtual2RealMap);
-
-__global__ void InitVirtual2RealMap(int n,
-									int *__restrict__ real2VirtualMap,
-									int *__restrict__ virtual2RealMap);
+										 int splitSize);

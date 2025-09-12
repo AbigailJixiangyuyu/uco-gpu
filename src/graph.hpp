@@ -20,7 +20,6 @@ public:
 	int point; // �α�
 
 	std::vector<Float> result;
-	std::vector<int> virtual2RealMap;
 #ifdef CHECK_RESULT
 	std::vector<std::vector<Float>> yitaOrder;
 #endif // CHECK_RESULT
@@ -205,7 +204,7 @@ public:
 		{
 			if (result[i] != F_ZERO)
 			{
-				yitaOrder[virtual2RealMap[i]].push_back(result[i]);
+				yitaOrder[i].push_back(result[i]);
 			}
 		}
 	}
@@ -233,7 +232,6 @@ private:
 
 		nodes.resize(vertixNumber);
 		result.resize(vertixNumber);
-		virtual2RealMap.resize(vertixNumber);
 		point = -1;
 		kmax = 0;
 

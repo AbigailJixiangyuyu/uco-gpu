@@ -14,6 +14,7 @@
 using namespace std;
 
 int device;
+int groups;
 size_t sharedDynamicSize;
 
 void deviceInfo()
@@ -58,24 +59,30 @@ int getMaxBlocks()
 	CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, 0));
 	int maxBlocks = numBlocks * sm_count;
 	// maxBlocks = bitFloor(maxBlocks);
-	// maxBlocks = 1;
+	maxBlocks = 1;
 	pr("Max cooperative launch blocks: %d\n", maxBlocks);
 	return maxBlocks;
 }
 
+int getGroups(const int k)
+{
+	if (k > WARP_SIZE / 2)
+		return 1;
+	if (WARP_SIZE / 4 < k && k <= WARP_SIZE / 2)
+		return 2;
+	else if (WARP_SIZE / 8 < k && k <= WARP_SIZE / 4)
+		return 4;
+	else if (WARP_SIZE / 16 < k && k <= WARP_SIZE / 8)
+		return 8;
+	else if (WARP_SIZE / 32 < k && k <= WARP_SIZE / 16)
+		return 16;
+	else if (WARP_SIZE / 32 == k)
+		return 32;
+	return 1;
+}
+
 size_t getSharedDynamicSize(const int k)
 {
-	int groups = 1;
-	// if (WARP_SIZE / 4 < k && k <= WARP_SIZE / 2)
-	// 	groups = 2;
-	// else if (WARP_SIZE / 8 < k && k <= WARP_SIZE / 4)
-	// 	groups = 4;
-	// else if (WARP_SIZE / 16 < k && k <= WARP_SIZE / 8)
-	// 	groups = 8;
-	// else if (WARP_SIZE / 32 < k && k <= WARP_SIZE / 16)
-	// 	groups = 16;
-	// else if (WARP_SIZE / 32 == k)
-	// 	groups = 1;
 	return BLOCK_SIZE / WARP_SIZE * (2 * k * groups) * sizeof(Float);
 }
 
@@ -112,9 +119,9 @@ int main()
 	// return 0;
 	deviceInfo();
 
-	// Graph graph("data/in.txt");
+	Graph graph("data/in.txt");
 	// Graph graph("data/DBLP.bin");
-	Graph graph("data/in2.txt");
+	// Graph graph("data/in2.txt");
 	// Graph graph("data/biomine.bin");
 	graph.ShowGraphBreifInfo();
 
@@ -128,7 +135,7 @@ int main()
 	Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	graph.kmax = 16;
+	graph.kmax = 1;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -136,25 +143,25 @@ int main()
 	// return 0;
 	InitGraphMetaGpu(graphMetaGpu, graph);
 
-	timer.reset();
-
 	// ���� core ֵ����
 	SortByCore(graphGpu, graphMetaGpu);
 	CUDA_CHECK(cudaMemcpy(graph.nodes.data(), graphMetaGpu.nodes, graph.vertixNumber * sizeof(int), cudaMemcpyDeviceToHost));
 
+	groups = getGroups(graph.kmax);
 	sharedDynamicSize = getSharedDynamicSize(graph.kmax);
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
 
+	timer.reset();
 	// int num; // ��¼��ǰ cores[u]>=k �Ľڵ��м���
 	int splitSize;
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
-
-		splitSize = k * 32;
+		groups = getGroups(k);
+		splitSize = k * 32 * groups;
 		// splitSize = 1;
 		if ((k >= 48 && k % 10 == 1) || (k < 48))
-			pr("Current compute k = %d\n", k);
+			pr("Current compute k = %d, groups = %d\n", k, groups);
 
 		// Step1 ��ȡ��ͼ
 		ClearGraphMetaGpu(graphMetaGpu, graph);
@@ -186,8 +193,10 @@ int main()
 			&graphMetaGpu.coreDegs,
 			&graphMetaGpu.nodes,
 			&graphMetaGpu.deleted,
-			&graphMetaGpu.kprobs};
+			&graphMetaGpu.kprobs,
+			&groups};
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeAllKprobs, gridDim, blockDim, argsComputeAllKprobs, sharedDynamicSize));
+		// break;
 
 		CUDA_CHECK(cudaMemset(graphMetaGpu.result, 0, graph.vertixNumber * sizeof(Float)));
 

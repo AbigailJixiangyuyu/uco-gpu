@@ -52,6 +52,81 @@ __device__ void blockMergeKprob(int k, Float *sharedDp)
 	__syncthreads();
 }
 
+__device__ void warpMergeKprob(int k, Float *sharedDp, int groups)
+{
+
+	const int laneId = threadIdx.x % WARP_SIZE;
+	const int warpId = threadIdx.x / WARP_SIZE;
+	// const int groupSize = WARP_SIZE / groups;
+
+	// const int workId = laneId % groupSize;
+	// const int groupId = laneId / groupSize;
+	Float *warpSharedDp = sharedDp + warpId * (2 * groups) * k;
+
+	Float *dp1, *dp2, *temp;
+
+	int taskGroupId, taskIdx;
+
+	for (int s = WARP_SIZE / groups; s < WARP_SIZE; s *= 2)
+	{
+		taskGroupId = laneId / s;
+		taskIdx = laneId % s;
+		if (taskGroupId < WARP_SIZE / s)
+		{
+			dp1 = warpSharedDp + taskGroupId * 2 * k;
+			dp2 = dp1 + WARP_SIZE / s * k;
+			temp = dp1 + k;
+			if (taskIdx < k)
+			{
+				temp[taskIdx] = F_ZERO;
+				// __syncwarp();
+				for (int k2 = 0; k2 < k - taskIdx; ++k2)
+				{
+					atomicAdd(&temp[taskIdx + k2], dp1[taskIdx] * dp2[k2]);
+				}
+				// __syncwarp();
+				dp1[taskIdx] = temp[taskIdx];
+			}
+		}
+
+		// if (laneId == 0)
+		// {
+		// 	pr("s=%d:\n", s);
+		// 	for (int i = 0; i < 2 * k * groups; ++i)
+		// 		pr("wsdp[%d]=%.2f\n", i, warpSharedDp[i]);
+		// 	pr("\n");
+		// }
+	}
+	__syncwarp();
+
+	// if (groups == 16)
+	// {
+	// 	taskGroupId = threadIdx.x / 2;
+	// 	taskIdx = threadIdx.x % 2;
+	// 	if (taskGroupId < 16)
+	// 	{
+	// 		dp1 = warpSharedDp + taskGroupId * 2 * k;
+	// 		dp2 = dp1 + 8 * 2 * k;
+	// 		temp = dp1 + k;
+	// 		if (taskIdx < k)
+	// 		{
+	// 			temp[taskIdx] = F_ZERO;
+	// 			__syncwarp(); // ?????
+	// 			for (int k2 = 0; k2 < k - taskIdx; ++k2)
+	// 			{
+	// 				atomicAdd(&temp[taskIdx + k2], dp1[taskIdx] * dp2[k2]);
+	// 			}
+	// 			__syncwarp();
+	// 			dp1[taskIdx] = temp[taskIdx];
+	// 		}
+	// 	}
+	// }
+
+	// 同一个 block 内部的合并
+	// 2合1
+	// pr("merge 2T1");
+}
+
 __device__ Float computeKprob(int u, int k,
 							  int *__restrict__ adj,
 							  int *__restrict__ offs,
@@ -145,6 +220,116 @@ __device__ Float computeKprob(int u, int k,
 	return sum;
 }
 
+__device__ Float computeKprob16(int u, int k,
+								int *__restrict__ adj,
+								int *__restrict__ offs,
+								Float *__restrict__ probs,
+								int *__restrict__ coreDegs,
+								bool *__restrict__ deleted,
+								Float *sharedDp,
+								int groups)
+{
+	const int laneId = threadIdx.x % WARP_SIZE;
+	const int warpId = threadIdx.x / WARP_SIZE;
+	const int groupSize = WARP_SIZE / groups;
+
+	const int workId = laneId % groupSize;
+	const int groupId = laneId / groupSize;
+
+	Float *warpSharedDp = sharedDp + warpId * (2 * groups) * k;
+
+	// 拿到动态规划空间
+	Float *dp1 = warpSharedDp + groupId * 2 * k;
+	Float *dp2 = dp1 + k;
+
+	// 初始化空间
+	if (workId == 0)
+		dp1[0] = F_ONE;
+	for (int i = workId + 1; i < k; i += groupSize)
+	{
+		dp1[i] = F_ZERO;
+	}
+	for (int i = workId; i < k; i += groupSize)
+	{
+		dp2[i] = F_ZERO;
+	}
+	__syncwarp();
+
+	Float p, pl, *temp;
+	int right;
+	// 开始dp
+	const int deg = coreDegs[u], off = offs[u];
+
+	for (int i = groupId; i < deg; i += groups)
+	{
+		// if (coreDegs[adj[off + i]] <= 0) continue;
+		//  考虑点 adj[off+i]
+		if (!deleted[adj[off + i]])
+		{
+			p = probs[off + i];
+			pl = F_ONE - p;
+			// if (laneId == 0) {
+			//	CUDA_INFO("consider k=%d,u=%d,v=%d,p=%.4f", k, u, adj[off+i], p);
+			// }
+			right = min(i + 1, k - 1);
+			for (int j = workId + 1; j <= right; j += groupSize)
+			{
+				dp2[j] = Fma(dp1[j], pl, dp1[j - 1] * p);
+				// if (laneId == 0) {
+				//	CUDA_INFO("consider k=%d,u=%d,v=%d,dp[%d][%d]=%.4f", k, u, adj[off + i], i,j,dp2[j]);
+				// }
+			}
+			if (workId == 0)
+			{
+				dp2[0] = dp1[0] * pl;
+				// CUDA_INFO("dp2[0]=%.4f, dp1[0]=%.4f, pl=%.4f", dp2[0], dp1[0], pl);
+				// CUDA_INFO("consider k=%d,u=%d,v=%d,dp[%d][%d]=%.4f", k, u, adj[off + i], i, 0, dp2[0]);
+			}
+
+			temp = dp1;
+			dp1 = dp2;
+			dp2 = temp;
+		}
+	}
+	__syncwarp();
+	// 移动到指定位置
+	dp2 = warpSharedDp + groupId * 2 * k;
+	for (int i = workId; i < k; i += groupSize)
+		dp2[i] = dp1[i];
+	__syncwarp();
+	// if (laneId == 0)
+	// {
+	// 	pr("Node init=%d:\n", u);
+	// 	for (int i = 0; i < 2 * k * groups; ++i)
+	// 		pr("wsdp[%d]=%.2f\n", i, warpSharedDp[i]);
+	// 	pr("\n");
+	// }
+	warpMergeKprob(k, sharedDp, groups);
+	dp1 = dp2;
+
+	// 求和
+	Float sum = F_ZERO;
+	for (int i = laneId; i < k; i += WARP_SIZE)
+	{
+		sum += dp1[i];
+		// CUDA_INFO("k=%d,u=%d,dp[%d]=%.4f", k, u, i, dp1[i]);
+	}
+
+	// 规约求和
+	for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
+	{
+		sum += __shfl_down_sync(SHFL_MASK, sum, offset);
+	}
+	sum = F_ONE - sum;
+	if (sum < F_ZERO)
+		sum = F_ZERO;
+	sum = roundf(sum * 1e6f) / 1e6f;
+	if (laneId == 0)
+	{
+		pr("kprobs[%d]=%.2f\n", u, sum);
+	}
+	return sum;
+}
 __device__ Float computeKprobBlock(int u, int k,
 								   int *__restrict__ adj,
 								   int *__restrict__ offs,
@@ -443,7 +628,8 @@ __global__ void ComputeAllKprobs(int num, int k,
 								 int *__restrict__ coreDegs,
 								 int *__restrict__ nodes,
 								 bool *__restrict__ deleted,
-								 Float *__restrict__ kprobs)
+								 Float *__restrict__ kprobs,
+								 int groups)
 {
 
 	extern __shared__ Float sharedDp[];
@@ -461,7 +647,10 @@ __global__ void ComputeAllKprobs(int num, int k,
 	for (int i = left + warpId; i < right; i += warpNum)
 	{
 		u = nodes[i];
+		// if (groups <= 1)
 		p = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
+		// else
+		// p = computeKprob16(u, k, adj, offs, probs, coreDegs, deleted, sharedDp, groups);
 		if (laneId == 0)
 		{
 			// CUDA_INFO("kprob[%d]=%.8f",u, p);
@@ -498,121 +687,6 @@ __global__ void InitVirtual2RealMap(int n,
 		real2VirtualMap[i] = i;
 		virtual2RealMap[i] = i;
 	}
-}
-
-__global__ void Convert2Virtual(int m,
-								int *__restrict__ srcAdj,
-								int *__restrict__ dstAdj,
-								int n,
-								int *__restrict__ srcOffs,
-								int *__restrict__ dstOffs,
-								int *__restrict__ srcCoreDegs,
-								int *__restrict__ dstCoreDegs,
-								int *__restrict__ srcKprobs,
-								int *__restrict__ dstKprobs,
-								int *__restrict__ srcLb,
-								int *__restrict__ dstLb,
-								int num,
-								int *__restrict__ srcNodes,
-								int *__restrict__ dstNodes,
-								int *idx,
-								int *__restrict__ real2VirtualMap,
-								int *__restrict__ virtual2RealMap)
-{
-	cg::grid_group grid = cg::this_grid();
-	const int warpNum = (blockDim.x + WARP_SIZE - 1) / WARP_SIZE;
-	const int warpId = threadIdx.x / WARP_SIZE;
-	const int laneId = threadIdx.x % WARP_SIZE;
-
-	// 一个 block 要处理的节点数量
-	// m *= 2;
-	const int blockSizeM = (m + gridDim.x - 1) / gridDim.x;
-	const int blockLeftM = blockIdx.x * blockSizeM;
-	const int blockRightM = min(blockLeftM + blockSizeM, m);
-
-	// 一个 warp 要处理的节点数量
-	const int warpSizeM = (blockRightM - blockLeftM + warpNum - 1) / warpNum;
-	const int warpLeftM = blockLeftM + warpId * warpSizeM;
-	const int warpRightM = min(warpLeftM + warpSizeM, blockRightM);
-
-	// 一个 block 要处理的节点数量
-	const int blockSizeN = (n + gridDim.x - 1) / gridDim.x;
-	const int blockLeftN = blockIdx.x * blockSizeN;
-	const int blockRightN = min(blockLeftN + blockSizeN, n);
-
-	// 一个 warp 要处理的节点数量
-	const int warpSizeN = (blockRightN - blockLeftN + warpNum - 1) / warpNum;
-	const int warpLeftN = blockLeftN + warpId * warpSizeN;
-	const int warpRightN = min(warpLeftN + warpSizeN, blockRightN);
-
-	// 一个 block 要处理的节点数量
-	const int blockSizeNum = (num + gridDim.x - 1) / gridDim.x;
-	const int blockLeftNum = blockIdx.x * blockSizeNum;
-	const int blockRightNum = min(blockLeftNum + blockSizeNum, num);
-
-	// 一个 warp 要处理的节点数量
-	const int warpSizeNum = (blockRightNum - blockLeftNum + warpNum - 1) / warpNum;
-	const int warpLeftNum = blockLeftNum + warpId * warpSizeNum;
-	const int warpRightNum = min(warpLeftNum + warpSizeNum, blockRightNum);
-	// pr("n=%d\n", n);
-	int oldIdx;
-	for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
-	{
-		if (real2VirtualMap[i] == -1)
-		{
-			oldIdx = atomicAdd(idx, 1);
-			real2VirtualMap[i] = oldIdx;
-			// pr("real2VirtualMap[%d]=%d\n", i, oldIdx);
-		}
-	}
-	grid.sync();
-
-	for (int i = warpLeftM + laneId; i < warpRightM; i += WARP_SIZE)
-	{
-		dstAdj[i] = real2VirtualMap[srcAdj[i]];
-	}
-
-	for (int i = warpLeftNum + laneId; i < warpRightNum; i += WARP_SIZE)
-	{
-		dstNodes[i] = real2VirtualMap[srcNodes[i]];
-	}
-
-	for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
-	{
-		dstOffs[real2VirtualMap[i]] = srcOffs[i];
-		dstCoreDegs[real2VirtualMap[i]] = srcCoreDegs[i];
-		dstKprobs[real2VirtualMap[i]] = srcKprobs[i];
-		dstLb[real2VirtualMap[virtual2RealMap[i]]] = srcLb[i];
-	}
-	grid.sync();
-	for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
-	{
-		virtual2RealMap[real2VirtualMap[i]] = i;
-		real2VirtualMap[i] = -1;
-	}
-	// for (int i = warpLeftM + laneId; i < warpRightM; i += WARP_SIZE)
-	// {
-	// 	dstAdj[i] = srcAdj[i];
-	// }
-
-	// for (int i = warpLeftNum + laneId; i < warpRightNum; i += WARP_SIZE)
-	// {
-	// 	dstNodes[i] = srcNodes[i];
-	// }
-
-	// for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
-	// {
-	// 	dstOffs[i] = srcOffs[i];
-	// 	dstCoreDegs[i] = srcCoreDegs[i];
-	// 	dstKprobs[i] = srcKprobs[i];
-	// 	dstLb[i] = srcLb[i];
-	// }
-	// grid.sync();
-	// for (int i = warpLeftN + laneId; i < warpRightN; i += WARP_SIZE)
-	// {
-	// 	virtual2RealMap[real2VirtualMap[i]] = i;
-	// 	real2VirtualMap[i] = -1;
-	// }
 }
 
 __global__ void ComputeCurthresByPilling000(int num, int k,
