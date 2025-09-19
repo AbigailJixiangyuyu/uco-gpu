@@ -2,7 +2,7 @@
 #include <iostream>
 #include <cuda_runtime.h>
 
-#define CHECK_RESULT
+// #define CHECK_RESULT
 // #define ONCE_POP4
 // #define TEST_TIME
 #define CLOCK_RATE 1455000.0f

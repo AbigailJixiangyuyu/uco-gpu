@@ -54,7 +54,11 @@ int getMaxBlocks()
 {
 	// return 64;
 	int numBlocks = 0;
-	CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocks, ComputeCurthresByPilling, BLOCK_SIZE, sharedDynamicSize));
+	if (groups <= 1)
+		CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocks, ComputeCurthresByPilling, BLOCK_SIZE, sharedDynamicSize));
+	else
+		CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocks, ComputeCurthresByPilling16, BLOCK_SIZE, sharedDynamicSize));
+
 	int sm_count = 0;
 	CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, 0));
 	int maxBlocks = numBlocks * sm_count;
@@ -135,7 +139,8 @@ int main()
 	Float *temp;
 
 	pr("kmax = %d\n", graph.kmax);
-	// graph.kmax = 1;
+	// if (graph.kmax >= 16)
+	// 	graph.kmax = 16;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -157,8 +162,9 @@ int main()
 	int splitSize;
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
+		sharedDynamicSize = getSharedDynamicSize(k); // BLOCK_SIZE / WARP_SIZE * 2 * k * sizeof(Float);
 		groups = getGroups(k);
-		splitSize = k * 32 * groups;
+		splitSize = k * 32; // * groups;
 		// splitSize = 1;
 		if ((k >= 48 && k % 10 == 1) || (k < 48))
 			pr("Current compute k = %d, groups = %d\n", k, groups);
@@ -226,9 +232,12 @@ int main()
 			&graphMetaGpu.refactorBuffer,
 			&graphMetaGpu.storeBuffer,
 			&graphMetaGpu.indexTable,
-			&splitSize};
-
-		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
+			&splitSize,
+			&groups};
+		if (groups <= 1)
+			CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
+		else
+			CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling16, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
 		// CUDA_CHECK(cudaMemcpy(graph.virtual2RealMap.data(), graphMetaGpu.virtual2RealMap, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 
 #ifdef CHECK_RESULT
@@ -245,7 +254,6 @@ int main()
 
 		if (k <= tempKmax)
 		{
-			sharedDynamicSize = getSharedDynamicSize(k); // BLOCK_SIZE / WARP_SIZE * 2 * k * sizeof(Float);
 			gridDim.x = getMaxBlocks();
 			tempKmax /= 2;
 		}
