@@ -1,0 +1,247 @@
+
+#include "common.h"
+#include <fstream>
+
+#include "graph.hpp"
+#include "timer_util.hpp"
+
+#include "graph_gpu.h"
+#include "uco.h"
+
+// #include "buffer.cuh"
+
+using namespace std;
+
+int device;
+size_t sharedDynamicSize;
+
+void deviceInfo()
+{
+	// 获取当前设备 ID
+	CUDA_CHECK(cudaGetDevice(&device));
+
+	cudaDeviceProp prop;
+	CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
+
+	// 输出设备名称
+	// std::cout << "Current GPU"<< device << ": " << prop.name << std::endl;
+	pr("Current GPU%d:%s\n", device, prop.name);
+	pr("Max threads per block: %d\n", prop.maxThreadsPerBlock);
+	pr("Max block dimensions: x=%d y=%d z=%d\n", prop.maxThreadsDim[0], prop.maxThreadsDim[1], prop.maxThreadsDim[2]);
+	pr("Max grid dimensions: x=%d y=%d z=%d\n", prop.maxGridSize[0], prop.maxGridSize[1], prop.maxGridSize[2]);
+	pr("Ms per clock: %.2f /ms\n", (float)prop.clockRate);
+	pr("Shared memory per block: %d KB\n", prop.sharedMemPerBlock / 1024 / 8);
+	pr("SM Num(Multiprocessors): %d\n", prop.multiProcessorCount);
+}
+
+inline int bitFloor(int x)
+{
+	if (x <= 0)
+		return 0; // 负数和0直接返回0
+	unsigned int n = static_cast<unsigned int>(x);
+	n |= (n >> 1);
+	n |= (n >> 2);
+	n |= (n >> 4);
+	n |= (n >> 8);
+	n |= (n >> 16);
+	return n - (n >> 1);
+}
+
+int getMaxBlocks()
+{
+	// return 64;
+	int numBlocks = 0;
+	CUDA_CHECK(cudaOccupancyMaxActiveBlocksPerMultiprocessor(&numBlocks, ComputeCurthresByPilling, BLOCK_SIZE, sharedDynamicSize));
+	int sm_count = 0;
+	CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, 0));
+	int maxBlocks = numBlocks * sm_count;
+	maxBlocks = bitFloor(maxBlocks);
+	pr("Max cooperative launch blocks: %d\n", maxBlocks);
+	return maxBlocks;
+}
+
+// 写入 vector<vector<Float>> 到文件
+void writeToFile(const string &filename, const vector<vector<Float>> &data)
+{
+	ofstream out(filename, ios::binary);
+	if (!out)
+	{
+		cerr << "Failed to open the file " << filename << endl;
+		return;
+	}
+
+	// 写入行数和列数
+	size_t rows = data.size();
+	out.write(reinterpret_cast<const char *>(&rows), sizeof(size_t));
+	for (const auto &row : data)
+	{
+		size_t cols = row.size();
+		out.write(reinterpret_cast<const char *>(&cols), sizeof(size_t));
+		out.write(reinterpret_cast<const char *>(row.data()), sizeof(Float) * cols);
+	}
+
+	out.close();
+	std::cout << "Successfully write to" << filename << std::endl;
+}
+
+int main(int argc, char *argv[])
+{
+	if (argc < 2)
+	{
+		pr("Filename required\n");
+		return 1;
+	}
+
+	deviceInfo();
+
+	// Graph graph("data/in2.txt");
+	// Graph graph("data/biomine.bin");
+	// Graph graph("data/DBLP.bin");
+	Graph graph(argv[1]);
+	graph.ShowGraphBreifInfo();
+
+	Timer timer(Timer::TimeUnit::MILLISECONDS);
+
+	graph.ComputeCore();
+	graph.SortCore();
+
+	GraphGpu graphGpu;
+	GraphMetaGpu graphMetaGpu;
+	// Float *temp;
+
+	pr("kmax = %d\n", graph.kmax);
+	int tempKmax = graph.kmax / 2;
+
+	InitGraphGpu(graphGpu, graph);
+	// pr("kmax = %d\n", graph.kmax);
+	// return 0;
+	InitGraphMetaGpu(graphMetaGpu, graph);
+
+	// 根据 core 值排序
+	SortByCore(graphGpu, graphMetaGpu);
+	CUDA_CHECK(cudaMemcpy(graph.nodes.data(), graphMetaGpu.nodes, graph.vertixNumber * sizeof(int), cudaMemcpyDeviceToHost));
+
+	// for (int i = 0; i < graph.vertixNumber; i++) {
+	//	pr("cores[%d] = %d\n", i, graph.cores[i]);
+	// }
+	// return 0;
+
+	// graph.kmax = 32;
+	sharedDynamicSize = BLOCK_SIZE / WARP_SIZE * 2 * graph.kmax * sizeof(Float);
+	dim3 gridDim(getMaxBlocks(), 1, 1);
+	dim3 blockDim(BLOCK_SIZE, 1, 1);
+
+#ifdef TEST_TIME
+	cudaEvent_t start, stop;
+	cudaEventCreate(&start);
+	cudaEventCreate(&stop);
+
+	cudaEventRecord(start, 0);
+#endif // TEST_TIME
+
+	// int num; // 记录当前 cores[u]>=k 的节点有几个
+	timer.reset();
+	for (int k = graph.kmax; k >= MIN_K; --k)
+	{
+		// if (k % 10 == 1)
+		pr("Current compute k = %d\n", k);
+
+		// Step1 提取子图
+		ClearGraphMetaGpu(graphMetaGpu, graph);
+		graphMetaGpu.num = graph.GetCoreGtNum(k);
+
+		// Step2 计算子图度数
+		void *argsCoumputeCoreDeg[] = {
+			&k,
+			&graphMetaGpu.num,
+			&graphGpu.adj,
+			&graphGpu.offs,
+			&graphGpu.cores,
+			&graphMetaGpu.nodes,
+			&graphMetaGpu.coreDegs,
+		};
+		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCoreDeg, gridDim, blockDim, argsCoumputeCoreDeg));
+
+#ifdef TEST_TIME
+		cudaEventRecord(start, 0);
+#endif // TEST_TIME
+
+		// Step3 初始化所有的 kprob
+		void *argsComputeAllKprobs[] = {
+			&graphMetaGpu.num,
+			&k,
+			&graphGpu.adj,
+			&graphGpu.offs,
+			&graphGpu.probs,
+			&graphMetaGpu.coreDegs,
+			&graphMetaGpu.nodes,
+			&graphMetaGpu.deleted,
+			&graphMetaGpu.kprobs};
+		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeAllKprobs, gridDim, blockDim, argsComputeAllKprobs, sharedDynamicSize));
+
+		// Step4 通过剥离计算结果
+		CUDA_CHECK(cudaMemcpy(graphMetaGpu.remain, &graphMetaGpu.num, sizeof(int), cudaMemcpyHostToDevice));
+		void *argsComputeCurthresByPilling[] = {
+			&graphMetaGpu.num,
+			&k,
+			&graphGpu.adj,
+			&graphGpu.offs,
+			&graphGpu.probs,
+			&graphMetaGpu.coreDegs,
+			&graphMetaGpu.nodes,
+			&graphMetaGpu.deleted,
+			&graphMetaGpu.inQueue,
+			&graphMetaGpu.kprobs,
+			&graphMetaGpu.result,
+			&graphMetaGpu.lb,
+			&graphMetaGpu.dirty,
+			&graphMetaGpu.minCurthres,
+			&graphMetaGpu.remain,
+			&graphMetaGpu.flag,
+			&graphMetaGpu.globalBuffer1,
+			&graphMetaGpu.globalBuffer2};
+		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
+
+		// 结果拷贝过来
+		CUDA_CHECK(cudaMemcpy(graph.result.data(), graphMetaGpu.result, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
+		// graph.ShowResult(k, false);
+
+#ifdef CHECK_RESULT
+		graph.Copy2YitaOrder();
+#endif // CHECK_RESULT
+
+		// pr("k = %d num has %d\n", k, graphMetaGpu.num);
+		// if (k<=32)
+		//	break;
+
+		// 保存上一轮的 lb
+		// temp = graphMetaGpu.lb;
+		// graphMetaGpu.lb = graphMetaGpu.result;
+		// graphMetaGpu.result = temp;
+
+		if (k <= tempKmax)
+		{
+			sharedDynamicSize = BLOCK_SIZE / WARP_SIZE * 2 * k * sizeof(Float);
+			gridDim.x = getMaxBlocks();
+			tempKmax /= 2;
+		}
+		// break;
+		// timer.stop();
+		// pr("%lld\n", timer.getTime());
+	}
+
+	FreeGraphGpu(graphGpu);
+	FreeGraphMetaGpu(graphMetaGpu);
+
+	cudaDeviceSynchronize();
+	timer.stop();
+	timer.showInfo();
+
+#ifdef CHECK_RESULT
+	// graph.ShowYitaOrder();
+	writeToFile("data/gpuResultLb.bin", graph.yitaOrder);
+#endif // CHECK_RESULT
+
+	// graph.ShowGraph();
+	return 0;
+}
