@@ -6,7 +6,7 @@
 #include <cooperative_groups.h>
 
 // buffer
-#define BUFFER_SIZE_SHARED (1 << 11)
+#define BUFFER_SIZE_SHARED (1 << 5)
 #define BUFFER_MASK_SHARED (BUFFER_SIZE_SHARED - 1)
 
 // �����ڴ�ռ��ϵĻ�����
@@ -25,7 +25,7 @@ __device__ int SharedBufferPop4(SharedBuffer *buffer, int4 *value);
 
 __global__ void TestBuffer();
 
-#define BUFFER_SIZE_GLOBAL (1 << 15)
+#define BUFFER_SIZE_GLOBAL (1 << 18)
 #define BUFFER_MASK_GLOBAL (BUFFER_SIZE_GLOBAL - 1)
 
 struct GlobalBuffer
@@ -89,5 +89,3 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 										 int *flag,
 										 GlobalBuffer *globalBuffer1,
 										 GlobalBuffer *globalBuffer2);
-
-__global__ void SetDelete(int num, bool *deleted, int tick);

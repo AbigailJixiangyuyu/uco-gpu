@@ -208,26 +208,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 	Float minCurthresThread = F_ONE, temp;
 	int u, v, valNum, value;
 	// int counter = 0;
-#ifdef ONCE_POP4
-	int4 value4;
-	int *val4Ptr;
-	val4Ptr = (int *)&value4;
-#endif
-
-#ifdef TEST_TIME
-	ll findMinCurthres = 0L;
-	ll updateLb = 0L;
-
-	ll updateKporbs = 0L;
-	ll pushClocks = 0L;
-	ll popClocks = 0L;
-
-	clock_t start, end;
-	clock_t upLbs, upLbe;
-
-	if (blockIdx.x == 0 && threadIdx.x == 0)
-		upLbs = clock();
-#endif // TEST_TIME
 
 	// 去掉过小的点
 	{
@@ -268,11 +248,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 		// 	CUDA_INFO("current remain is %d", *remain);
 		// 找到最小的 curthres
 		{
-#ifdef TEST_TIME
-			if (blockIdx.x == 0 && threadIdx.x == 0)
-				start = clock();
-#endif // TEST_TIME
-
 			// 初始化各个 thres
 			minCurthresThread = F_ONE;
 			if (laneId == 0)
@@ -337,16 +312,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				atomicMin((int *)minCurthres, __float_as_int(minCurthresBlock));
 			}
 			grid.sync();
-
-#ifdef TEST_TIME
-			if (blockIdx.x == 0 && threadIdx.x == 0)
-			{
-				end = clock();
-				findMinCurthres += (ll)(end - start);
-			}
-#endif // TEST_TIME
-	   // if (threadIdx.x == 0 && blockIdx.x == 0)
-	   //	CUDA_INFO("min curthres = %.4f", *minCurthres);
 		}
 
 		// 根据 lb 找到需要更新的
@@ -357,18 +322,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				u = nodes[i];
 				if (!deleted[u] && dirty[u] && lb[u] <= *minCurthres)
 				{
-#ifdef TEST_TIME
-					if (threadIdx.x == 0)
-						start = clock();
-#endif // TEST_TIME
 					HybridBufferPush(&buffer, u);
-#ifdef TEST_TIME
-					if (threadIdx.x == 0)
-					{
-						end = clock();
-						pushClocks += (ll)(end - start);
-					}
-#endif // TEST_TIME
 				}
 			}
 			grid.sync();
@@ -376,42 +330,11 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			// 更新 kprob
 			while (GetHybridBufferSize(&buffer) > 0)
 			{
-#ifdef ONCE_POP4
-				valNum = HybridBufferPop4(&buffer, &value4);
-				if (valNum > 0)
-				{
-					for (int i = 0; i < valNum; i++)
-					{
-						u = val4Ptr[i];
-						// CUDA_INFO("lb update node %d", u);
-						temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-						if (laneId == 0)
-						{
-							kprobs[u] = temp;
-							dirty[u] = false;
-							minCurthresWarps[warpId] = min(*minCurthres, temp);
-						}
-					}
-				}
-#else
 				int valNum = HybridBufferPop(&buffer, &value);
 				if (valNum > 0)
 				{
 					u = value;
-
-#ifdef TEST_TIME
-					if (threadIdx.x == 0)
-						start = clock();
-#endif // TEST_TIME
 					temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-
-#ifdef TEST_TIME
-					if (threadIdx.x == 0)
-					{
-						end = clock();
-						updateKporbs += (ll)(end - start);
-					}
-#endif // TEST_TIME
 					if (laneId == 0)
 					{
 						kprobs[u] = temp;
@@ -419,7 +342,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						minCurthresWarps[warpId] = min(*minCurthres, temp);
 					}
 				}
-#endif // ONCE_POP4
 			}
 			grid.sync();
 
@@ -460,18 +382,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				u = nodes[i];
 				if (deleted[u] || kprobs[u] > *minCurthres)
 					continue;
-#ifdef TEST_TIME
-				if (threadIdx.x == 0)
-					start = clock();
-#endif // TEST_TIME
 				HybridBufferPush(&buffer, u);
-#ifdef TEST_TIME
-				if (threadIdx.x == 0)
-				{
-					end = clock();
-					pushClocks += (ll)(end - start);
-				}
-#endif // TEST_TIME
 				inQueue[u] = 1;
 				// CUDA_INFO("初始化Q1加入了 %d", u);
 				//__syncwarp();
@@ -499,40 +410,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				while (GetHybridBufferSize(&buffer) > 0)
 				{
 
-#ifdef ONCE_POP4
-					valNum = HybridBufferPop4(&buffer, &value4);
-					if (valNum > 0)
-					{
-						if (laneId == 0)
-						{
-							atomicAdd(&deletedNum, valNum);
-						}
-						for (int i = 0; i < valNum; i++)
-						{
-							u = val4Ptr[i];
-							if (laneId == 0)
-							{
-								result[u] = *minCurthres;
-								deleted[u] = true;
-								// CUDA_INFO("result[%d]=%.4f", u, *minCurthres);
-							}
-							__syncwarp();
-							for (int j = laneId; j < coreDegs[u]; j += WARP_SIZE)
-							{
-								v = adj[offs[u] + j];
-								if (!deleted[v])
-								{
-									if (lb[v] > *minCurthres)
-										dirty[v] = true;
-									else
-										pushUnique2GlobalBuffer(globalBuffer2, inQueue, v);
-									// CUDA_INFO("将点%d的邻居点%d加入到Q2中", u, v);
-								}
-							}
-							__syncwarp();
-						}
-					}
-#else
 					valNum = HybridBufferPop(&buffer, &value);
 					if (valNum > 0)
 					{
@@ -551,27 +428,15 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 							v = adj[offs[u] + j];
 							if (!deleted[v])
 							{
-#ifdef TEST_TIME
-								if (threadIdx.x == 0)
-									start = clock();
-#endif // TEST_TIME
 
 								if (lb[v] > *minCurthres)
 									dirty[v] = true;
 								else
 									pushUnique2GlobalBuffer(globalBuffer2, inQueue, v);
-#ifdef TEST_TIME
-								if (threadIdx.x == 0)
-								{
-									end = clock();
-									pushClocks += (ll)(end - start);
-								}
-#endif // TEST_TIME
-	   // CUDA_INFO("将点%d的邻居点%d加入到Q2中", u, v);
+								// CUDA_INFO("将点%d的邻居点%d加入到Q2中", u, v);
 							}
 						}
 					}
-#endif // ONCE_POP4
 				}
 				__syncthreads();
 				if (threadIdx.x == 0)
@@ -584,71 +449,21 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 				while (GetHybridBufferSize(&buffer) > 0)
 				{
 
-#ifdef ONCE_POP4
-					valNum = HybridBufferPop4(&buffer, &value4);
-					if (valNum > 0)
-					{
-						for (int i = 0; i < valNum; ++i)
-						{
-							u = val4Ptr[i];
-							if (deleted[u])
-								continue;
-							temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-							if (laneId == 0)
-							{
-								kprobs[u] = temp;
-								// CUDA_INFO("重新计算点kprobs[%d]=%.4f", u, temp);
-								if (temp <= *minCurthres)
-								{
-									GlobalBufferPush(globalBuffer1, u);
-									// CUDA_INFO("重新加入点%d到Q1", u);
-								}
-								else
-								{
-									inQueue[u] = 0;
-								}
-							}
-							__syncwarp();
-						}
-					}
-#else
 					valNum = HybridBufferPop(&buffer, &value);
 					if (valNum > 0)
 					{
 						u = value;
 						if (deleted[u])
 							continue;
-#ifdef TEST_TIME
-						if (threadIdx.x == 0)
-							start = clock();
-#endif // TEST_TIME
 						temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-#ifdef TEST_TIME
-						if (threadIdx.x == 0)
-						{
-							end = clock();
-							updateKporbs += (ll)(end - start);
-						}
-#endif // TEST_TIME
 						if (laneId == 0)
 						{
 							kprobs[u] = temp;
 							// CUDA_INFO("重新计算点kprobs[%d]=%.4f", u, temp);
 							if (temp <= *minCurthres)
 							{
-#ifdef TEST_TIME
-								if (threadIdx.x == 0)
-									start = clock();
-#endif // TEST_TIME
 								GlobalBufferPush(globalBuffer1, u);
-#ifdef TEST_TIME
-								if (threadIdx.x == 0)
-								{
-									end = clock();
-									pushClocks += (ll)(end - start);
-								}
-#endif // TEST_TIME
-	   // CUDA_INFO("重新加入点%d到Q1", u);
+								// CUDA_INFO("重新加入点%d到Q1", u);
 							}
 							else
 							{
@@ -657,7 +472,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 						}
 						__syncwarp();
 					}
-#endif // ONCE_POP4
 
 					//__syncthreads();
 				}
@@ -703,24 +517,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 		// }
 		// grid.sync();
 	}
-
-#ifdef TEST_TIME
-	if (blockIdx.x == 0 && threadIdx.x == 0)
-	{
-		upLbe = clock();
-		updateLb += (ll)(upLbe - upLbs);
-
-		CUDA_INFO("findmincurthres spend clocks = %lld * 1e6, time = %.2f ms", findMinCurthres / (1000000L), findMinCurthres / CLOCK_RATE);
-		// CUDA_INFO("updateLb spend clocks = %lld * 1e6, time = %.2f ms", updateLb / 1000000L, updateLb / CLOCK_RATE);
-	}
-	grid.sync();
-	if (blockIdx.x == 0 && threadIdx.x == 0)
-	{
-		CUDA_INFO("blockIdx=%d, updateKporbs spend clocks=%lld * 1e6, time = %.2f ms", blockIdx.x, updateKporbs / 1000000L, updateKporbs / CLOCK_RATE);
-		// grid.sync();
-		CUDA_INFO("blockIdx=%d, pushClocks spend clocks=%lld * 1e6, time = %.2f ms", blockIdx.x, pushClocks / 1000000L, pushClocks / CLOCK_RATE);
-	}
-#endif // TEST_TIME
 }
 
 // buffer
@@ -1031,19 +827,4 @@ __device__ int HybridBufferPop4(HybridBuffer *buffer, int4 *value)
 		num = GlobalBufferPop4(buffer->gb, value);
 	}
 	return num;
-}
-
-__global__ void SetDelete(int num, bool *deleted, int tick)
-{
-	// pr("set efesfesfsfesfs");
-	const int S = blockDim.x * gridDim.x;
-	const int tid = blockDim.x * blockIdx.x + threadIdx.x;
-	for (int i = tid; i < num; i += S)
-	{
-		if (i % 5 < tick)
-		{
-			// pr("set true");
-			deleted[i] = true;
-		}
-	}
 }
