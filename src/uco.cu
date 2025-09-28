@@ -135,23 +135,6 @@ __global__ void ComputeAllKprobs(int num, int k,
 	}
 }
 
-__device__ int computeRestNumber(int num, int *__restrict__ nodes, bool *__restrict__ deleted)
-{
-	int cnt = 0;
-	int laneId = threadIdx.x % WARP_SIZE;
-	for (int i = laneId; i < num; i += WARP_SIZE)
-	{
-		if (!deleted[nodes[i]])
-			cnt++;
-	}
-
-	for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
-	{
-		cnt += __shfl_down_sync(SHFL_MASK, cnt, offset);
-	}
-	return cnt;
-}
-
 __global__ void ComputeCurthresByPilling(int num, int k,
 										 int *__restrict__ adj,
 										 int *__restrict__ offs,
@@ -178,7 +161,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 	__shared__ Float minCurthresBlock;
 	__shared__ HybridBuffer buffer;
 	__shared__ int deletedNum;
-	//__shared__ int deletedNum;
 
 	if (blockIdx.x == 0 && threadIdx.x == 0)
 	{
@@ -186,9 +168,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 		// CUDA_INFO("remain=%d", *remain);
 	}
 	if (threadIdx.x == 0)
-	{
 		buffer.gb = globalBuffer1;
-	}
 	grid.sync();
 
 	// 一个 block 要处理的节点数量
@@ -314,62 +294,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			grid.sync();
 		}
 
-		// 根据 lb 找到需要更新的
-		{
-			// 取出来
-			for (int i = warpLeft + laneId; i < warpRight; i += WARP_SIZE)
-			{
-				u = nodes[i];
-				if (!deleted[u] && dirty[u] && lb[u] <= *minCurthres)
-				{
-					HybridBufferPush(&buffer, u);
-				}
-			}
-			grid.sync();
-
-			// 更新 kprob
-			while (GetHybridBufferSize(&buffer) > 0)
-			{
-				int valNum = HybridBufferPop(&buffer, &value);
-				if (valNum > 0)
-				{
-					u = value;
-					temp = computeKprob(u, k, adj, offs, probs, coreDegs, deleted, sharedDp);
-					if (laneId == 0)
-					{
-						kprobs[u] = temp;
-						dirty[u] = false;
-						minCurthresWarps[warpId] = min(*minCurthres, temp);
-					}
-				}
-			}
-			grid.sync();
-
-			// 更新 minCurthres
-			// 当前 block 内部
-			if (warpId == 0)
-			{
-				temp = laneId < warpNum ? minCurthresWarps[laneId] : F_ONE;
-				for (int offset = WARP_SIZE / 2; offset > 0; offset /= 2)
-				{
-					temp = Fmin(temp, __shfl_down_sync(SHFL_MASK, temp, offset));
-				}
-				if (laneId == 0)
-				{
-					minCurthresBlock = temp;
-				}
-			}
-			__syncthreads();
-
-			// 找全局
-			if (threadIdx.x == 0)
-			{
-				// 因为都为 +float 的数据，都为 IEEE754标准 直接转为 int 比较
-				atomicMin((int *)minCurthres, __float_as_int(minCurthresBlock));
-			}
-			grid.sync();
-		}
-
 		// 初始化Q1
 		{
 			if (blockIdx.x == 0 && threadIdx.x == 0)
@@ -384,8 +308,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 					continue;
 				HybridBufferPush(&buffer, u);
 				inQueue[u] = 1;
-				// CUDA_INFO("初始化Q1加入了 %d", u);
-				//__syncwarp();
+				break;
 			}
 			grid.sync();
 
@@ -409,7 +332,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			{
 				while (GetHybridBufferSize(&buffer) > 0)
 				{
-
 					valNum = HybridBufferPop(&buffer, &value);
 					if (valNum > 0)
 					{
@@ -428,11 +350,7 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 							v = adj[offs[u] + j];
 							if (!deleted[v])
 							{
-
-								if (lb[v] > *minCurthres)
-									dirty[v] = true;
-								else
-									pushUnique2GlobalBuffer(globalBuffer2, inQueue, v);
+								pushUnique2GlobalBuffer(globalBuffer2, inQueue, v);
 								// CUDA_INFO("将点%d的邻居点%d加入到Q2中", u, v);
 							}
 						}
@@ -461,19 +379,12 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 							kprobs[u] = temp;
 							// CUDA_INFO("重新计算点kprobs[%d]=%.4f", u, temp);
 							if (temp <= *minCurthres)
-							{
 								GlobalBufferPush(globalBuffer1, u);
-								// CUDA_INFO("重新加入点%d到Q1", u);
-							}
 							else
-							{
 								inQueue[u] = 0;
-							}
 						}
 						__syncwarp();
 					}
-
-					//__syncthreads();
 				}
 				__syncthreads();
 				if (threadIdx.x == 0)
@@ -505,17 +416,6 @@ __global__ void ComputeCurthresByPilling(int num, int k,
 			}
 			grid.sync();
 		}
-		// break;
-		/*counter++;
-		if (counter >= 2) break;*/
-		// grid.sync();
-		// if (blockIdx.x == 0 && warpId == 0) {
-		//	int aaa = computeRestNumber(num, nodes, deleted);
-		//	if (laneId == 0 && *remain != aaa) {
-		//		CUDA_INFO("remain=%d, rest=%d", *remain, aaa);
-		//	}
-		// }
-		// grid.sync();
 	}
 }
 

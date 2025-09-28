@@ -101,6 +101,7 @@ int main(int argc, char *argv[])
 	graph.ShowGraphBreifInfo();
 
 	Timer timer(Timer::TimeUnit::MILLISECONDS);
+	timer.reset();
 
 	graph.ComputeCore();
 	graph.SortCore();
@@ -131,16 +132,7 @@ int main(int argc, char *argv[])
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
 
-#ifdef TEST_TIME
-	cudaEvent_t start, stop;
-	cudaEventCreate(&start);
-	cudaEventCreate(&stop);
-
-	cudaEventRecord(start, 0);
-#endif // TEST_TIME
-
 	// int num; // 记录当前 cores[u]>=k 的节点有几个
-	timer.reset();
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
 		// if (k % 10 == 1)
@@ -161,10 +153,6 @@ int main(int argc, char *argv[])
 			&graphMetaGpu.coreDegs,
 		};
 		CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCoreDeg, gridDim, blockDim, argsCoumputeCoreDeg));
-
-#ifdef TEST_TIME
-		cudaEventRecord(start, 0);
-#endif // TEST_TIME
 
 		// Step3 初始化所有的 kprob
 		void *argsComputeAllKprobs[] = {
