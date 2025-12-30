@@ -3,7 +3,7 @@
 #include "common.h"
 #include <algorithm>
 
-#define REFACTOR_SIZE (1 << 26)
+#define REFACTOR_SIZE (1 << 27)
 struct RefactorBuffer
 {
     int nodes[REFACTOR_SIZE];   // 节点编号
@@ -19,7 +19,7 @@ __device__ bool RefactorBufferPush(RefactorBuffer *buffer, int node, int begin, 
 
 __device__ void SplitNeighbors(int node, int *offsets, int *coreDegs, RefactorBuffer *refactorBuffer, int size);
 
-#define STOREBUFFER_SIZE (1 << 24)
+#define STOREBUFFER_SIZE (1 << 25)
 struct StoreBuffer
 {
     Float buffer[STOREBUFFER_SIZE]; // 存储空间
@@ -33,8 +33,8 @@ __device__ void ShowStoreBuffer(StoreBuffer *buffer);
 
 // TODO 动态分配空间
 // This table is on GPU
-#define MAXN (1 << 24) // 最大节点数
-#define MAXE (1 << 26) // 最大边数
+#define MAXN (1 << 25) // 最大节点数
+#define MAXE (1 << 28) // 最大边数
 struct IndexTable
 {
     int offsets[MAXN]; // 第 i 号节点的索引位置(类似存储图结构的offs)

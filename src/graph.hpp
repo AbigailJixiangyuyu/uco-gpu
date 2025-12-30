@@ -283,7 +283,7 @@ private:
 		}
 		offs[vertixNumber] = counter;
 		// pr("%d", counter);
-		pr("Current read file is %s\n", filePath);
+		// pr("Current read file is %s\n", filePath);
 	}
 
 	void readBin(const char *filePath)

@@ -26,14 +26,18 @@ __device__ int SharedBufferPop4(SharedBuffer *buffer, int4 *value);
 
 __global__ void TestBuffer();
 
-#define BUFFER_SIZE_GLOBAL (1 << 18)
+#define BUFFER_SIZE_GLOBAL (1 << 25)
 #define BUFFER_MASK_GLOBAL (BUFFER_SIZE_GLOBAL - 1)
 
 struct GlobalBuffer
 {
 	__align__(16) int buffer[BUFFER_SIZE_GLOBAL]; // 队列空间
-	int tail;									  // 尾指针
+	// int *buffer;
+	// int *size;
+	int tail; // 尾指针
 };
+
+// void MallocGlobalBuffer(GlobalBuffer &buffer, int size);
 
 __device__ void InitGlobalBuffer(GlobalBuffer *buffer);
 __device__ int GetGlobalBufferSize(GlobalBuffer *buffer);

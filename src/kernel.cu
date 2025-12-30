@@ -9,8 +9,6 @@
 #include "uco.h"
 #include "refactor.cuh"
 
-// #include "buffer.cuh"
-
 using namespace std;
 
 int device;
@@ -19,26 +17,23 @@ size_t sharedDynamicSize;
 
 void deviceInfo()
 {
-	// ��ȡ��ǰ�豸 ID
 	CUDA_CHECK(cudaGetDevice(&device));
 
-	cudaDeviceProp prop;
-	CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
+	// cudaDeviceProp prop;
+	// CUDA_CHECK(cudaGetDeviceProperties(&prop, device));
 
-	// ����豸����
 	// std::cout << "Current GPU"<< device << ": " << prop.name << std::endl;
-	pr("Current GPU%d:%s\n", device, prop.name);
-	pr("Max threads per block: %d\n", prop.maxThreadsPerBlock);
-	pr("Max block dimensions: x=%d y=%d z=%d\n", prop.maxThreadsDim[0], prop.maxThreadsDim[1], prop.maxThreadsDim[2]);
-	pr("Max grid dimensions: x=%d y=%d z=%d\n", prop.maxGridSize[0], prop.maxGridSize[1], prop.maxGridSize[2]);
-	pr("Ms per clock: %.2f /ms\n", (float)prop.clockRate);
-	pr("Shared memory per block: %d KB\n", prop.sharedMemPerBlock / 1024 / 8);
-	pr("SM Num(Multiprocessors): %d\n", prop.multiProcessorCount);
+	// pr("Current GPU%d:%s\n", device, prop.name);
+	// pr("Max threads per block: %d\n", prop.maxThreadsPerBlock);
+	// pr("Max block dimensions: x=%d y=%d z=%d\n", prop.maxThreadsDim[0], prop.maxThreadsDim[1], prop.maxThreadsDim[2]);
+	// pr("Max grid dimensions: x=%d y=%d z=%d\n", prop.maxGridSize[0], prop.maxGridSize[1], prop.maxGridSize[2]);
+	// pr("Ms per clock: %.2f /ms\n", (float)prop.clockRate);
+	// pr("Shared memory per block: %d KB\n", prop.sharedMemPerBlock / 1024 / 8);
+	// pr("SM Num(Multiprocessors): %d\n", prop.multiProcessorCount);
 }
 
 inline int bitFloor(int x)
 {
-	// return 1;
 	if (x <= 0)
 		return 0; // ������0ֱ�ӷ���0
 	unsigned int n = static_cast<unsigned int>(x);
@@ -64,7 +59,7 @@ int getMaxBlocks()
 	int maxBlocks = numBlocks * sm_count;
 	// maxBlocks = bitFloor(maxBlocks);
 	// maxBlocks = 1;
-	pr("Max cooperative launch blocks: %d\n", maxBlocks);
+	// pr("Max cooperative launch blocks: %d\n", maxBlocks);
 	return maxBlocks;
 }
 
@@ -90,46 +85,32 @@ size_t getSharedDynamicSize(const int k)
 	return BLOCK_SIZE / WARP_SIZE * (2 * k * groups) * sizeof(Float);
 }
 
-// д�� vector<vector<Float>> ���ļ�
-void writeToFile(const string &filename, const vector<vector<Float>> &data)
+int main(int argc, char *argv[])
 {
-	ofstream out(filename, ios::binary);
-	if (!out)
+	if (argc < 2)
 	{
-		cerr << "Failed to open the file " << filename << endl;
-		return;
+		pr("Filename required\n");
+		return 1;
+	}
+	using clock = std::chrono::steady_clock;
+	int device_id = (argc > 2) ? std::atoi(argv[2]) : 0;
+	cudaSetDevice(device_id);
+
+	int multiply = (argc > 3) ? std::atoi(argv[3]) : 32;
+
+	//  检查设备数量
+	int count = 0;
+	cudaGetDeviceCount(&count);
+	if (device_id < 0 || device_id >= count)
+	{
+		std::cerr << "错误：设备号超出范围 (共有 " << count << " 张 GPU)" << std::endl;
+		return 1;
 	}
 
-	// д������������
-	size_t rows = data.size();
-	out.write(reinterpret_cast<const char *>(&rows), sizeof(size_t));
-	for (const auto &row : data)
-	{
-		size_t cols = row.size();
-		out.write(reinterpret_cast<const char *>(&cols), sizeof(size_t));
-		out.write(reinterpret_cast<const char *>(row.data()), sizeof(Float) * cols);
-	}
-
-	out.close();
-	std::cout << "Successfully write to" << filename << std::endl;
-}
-
-int main()
-{
-	// dim3 gridDim1(1);
-	// dim3 blockDim1(5);
-	// cudaLaunchCooperativeKernel(TestBuffer, gridDim1, blockDim1, {});
-	// pr("Aaaa");
-	// return 0;
 	deviceInfo();
 
-	// Graph graph("data/in.txt");
-	// Graph graph("data/DBLP.bin");
-	Graph graph("data/in2.txt");
-	// Graph graph("data/biomine.bin");
-	graph.ShowGraphBreifInfo();
-
-	Timer timer(Timer::TimeUnit::MILLISECONDS);
+	Graph graph(argv[1]);
+	// graph.ShowGraphBreifInfo();
 
 	graph.ComputeCore();
 	graph.SortCore();
@@ -138,14 +119,11 @@ int main()
 	GraphMetaGpu graphMetaGpu;
 	Float *temp;
 
-	pr("kmax = %d\n", graph.kmax);
-	// if (graph.kmax >= 16)
-	// 	graph.kmax = 16;
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
 	// pr("kmax = %d\n", graph.kmax);
-	// return 0;
+
 	InitGraphMetaGpu(graphMetaGpu, graph);
 
 	// ���� core ֵ����
@@ -157,24 +135,23 @@ int main()
 	dim3 gridDim(getMaxBlocks(), 1, 1);
 	dim3 blockDim(BLOCK_SIZE, 1, 1);
 
-	timer.reset();
-	// int num; // ��¼��ǰ cores[u]>=k �Ľڵ��м���
+	auto t0 = clock::now();
+
 	int splitSize;
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
-		sharedDynamicSize = getSharedDynamicSize(k); // BLOCK_SIZE / WARP_SIZE * 2 * k * sizeof(Float);
-		groups = getGroups(k);
-		splitSize = k * 32; // * groups;
-		// splitSize = 1;
-		if ((k >= 48 && k % 10 == 1) || (k < 48))
-			pr("Current compute k = %d, groups = %d\n", k, groups);
 
-		// Step1 ��ȡ��ͼ
+		sharedDynamicSize = getSharedDynamicSize(k);
+		groups = getGroups(k);
+		splitSize = k * multiply;
+
+		// if ((k >= 48 && k % 10 == 1) || (k < 48))
+		// pr("splitSize = %d\n", splitSize);
+		// pr("Current compute k = %d, groups = %d\n", k, groups);
+
 		ClearGraphMetaGpu(graphMetaGpu, graph);
 		graphMetaGpu.num = graph.GetCoreGtNum(k);
-		// if (ttt == 10)
-		// 	pr("n= %d\n", graphMetaGpu.num);
-		// Step2 ������ͼ����
+
 		void *argsCoumputeCoreDeg[] = {
 			&k,
 			&graphMetaGpu.num,
@@ -188,8 +165,6 @@ int main()
 
 		ConstructIndexTable(graphMetaGpu.indexTable, graphMetaGpu.coreDegs, graph.vertixNumber, splitSize); //, graph.virtual2RealMap.data());
 
-		// pr("k=%d, n=%d, interDeg = %d\n", k, graphMetaGpu.num, interDeg);
-		// Step3 ��ʼ�����е� kprob
 		void *argsComputeAllKprobs[] = {
 			&graphMetaGpu.num,
 			&k,
@@ -206,7 +181,6 @@ int main()
 
 		CUDA_CHECK(cudaMemset(graphMetaGpu.result, 0, graph.vertixNumber * sizeof(Float)));
 
-		// Step4 ͨ�����������
 		CUDA_CHECK(cudaMemcpy(graphMetaGpu.remain, &graphMetaGpu.num, sizeof(int), cudaMemcpyHostToDevice));
 		void *argsComputeCurthresByPilling[] = {
 			&graphMetaGpu.num,
@@ -238,10 +212,8 @@ int main()
 			CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
 		else
 			CUDA_CHECK(cudaLaunchCooperativeKernel((void *)ComputeCurthresByPilling16, gridDim, blockDim, argsComputeCurthresByPilling, sharedDynamicSize));
-		// CUDA_CHECK(cudaMemcpy(graph.virtual2RealMap.data(), graphMetaGpu.virtual2RealMap, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 
 #ifdef CHECK_RESULT
-		// �����������
 		CUDA_CHECK(cudaMemcpy(graph.result.data(), graphMetaGpu.result, graph.vertixNumber * sizeof(Float), cudaMemcpyDeviceToHost));
 		// graph.ShowResult(k, false);
 
@@ -261,17 +233,16 @@ int main()
 	}
 
 	cudaDeviceSynchronize();
-	timer.stop();
-	timer.showInfo();
+	auto t1 = clock::now();
+	int us = std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count() / 1e3;
+	std::cout << "Total run time is " << us << "ms\n";
 
 	FreeGraphGpu(graphGpu);
 	FreeGraphMetaGpu(graphMetaGpu);
 
 #ifdef CHECK_RESULT
 	graph.ShowYitaOrder();
-	// writeToFile("data/gpuResultLb.bin", graph.yitaOrder);
 #endif // CHECK_RESULT
 
-	// graph.ShowGraph();
 	return 0;
 }

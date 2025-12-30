@@ -50,9 +50,12 @@ public:
                       << " s\n";
             break;
         case TimeUnit::MILLISECONDS:
-            std::cout << "Spend time: "
-                      << std::chrono::duration_cast<std::chrono::milliseconds>(duration).count()
-                      << " ms\n";
+            // std::cout << "Spend time: "
+            //           << std::chrono::duration_cast<std::chrono::milliseconds>(duration).count()
+            //           << " ms\n";
+            std::cout
+                << std::chrono::duration_cast<std::chrono::milliseconds>(duration).count()
+                << "\n";
             break;
         case TimeUnit::MICROSECONDS:
             std::cout << "Spend time: "
