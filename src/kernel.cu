@@ -8,8 +8,6 @@
 #include "graph_gpu.h"
 #include "uco.h"
 
-// #include "buffer.cuh"
-
 using namespace std;
 
 int device;
@@ -60,30 +58,6 @@ int getMaxBlocks()
 	return maxBlocks;
 }
 
-// 写入 vector<vector<Float>> 到文件
-void writeToFile(const string &filename, const vector<vector<Float>> &data)
-{
-	ofstream out(filename, ios::binary);
-	if (!out)
-	{
-		cerr << "Failed to open the file " << filename << endl;
-		return;
-	}
-
-	// 写入行数和列数
-	size_t rows = data.size();
-	out.write(reinterpret_cast<const char *>(&rows), sizeof(size_t));
-	for (const auto &row : data)
-	{
-		size_t cols = row.size();
-		out.write(reinterpret_cast<const char *>(&cols), sizeof(size_t));
-		out.write(reinterpret_cast<const char *>(row.data()), sizeof(Float) * cols);
-	}
-
-	out.close();
-	std::cout << "Successfully write to" << filename << std::endl;
-}
-
 int main(int argc, char *argv[])
 {
 	if (argc < 2)
@@ -94,9 +68,6 @@ int main(int argc, char *argv[])
 
 	deviceInfo();
 
-	// Graph graph("data/in2.txt");
-	// Graph graph("data/biomine.bin");
-	// Graph graph("data/DBLP.bin");
 	Graph graph(argv[1]);
 	graph.ShowGraphBreifInfo();
 
@@ -121,11 +92,6 @@ int main(int argc, char *argv[])
 	// 根据 core 值排序
 	SortByCore(graphGpu, graphMetaGpu);
 	CUDA_CHECK(cudaMemcpy(graph.nodes.data(), graphMetaGpu.nodes, graph.vertixNumber * sizeof(int), cudaMemcpyDeviceToHost));
-
-	// for (int i = 0; i < graph.vertixNumber; i++) {
-	//	pr("cores[%d] = %d\n", i, graph.cores[i]);
-	// }
-	// return 0;
 
 	// graph.kmax = 32;
 	sharedDynamicSize = BLOCK_SIZE / WARP_SIZE * 2 * graph.kmax * sizeof(Float);
@@ -213,9 +179,6 @@ int main(int argc, char *argv[])
 			gridDim.x = getMaxBlocks();
 			tempKmax /= 2;
 		}
-		// break;
-		// timer.stop();
-		// pr("%lld\n", timer.getTime());
 	}
 
 	FreeGraphGpu(graphGpu);
@@ -226,8 +189,7 @@ int main(int argc, char *argv[])
 	timer.showInfo();
 
 #ifdef CHECK_RESULT
-	// graph.ShowYitaOrder();
-	writeToFile("data/gpuResultLb.bin", graph.yitaOrder);
+	graph.ShowYitaOrder();
 #endif // CHECK_RESULT
 
 	// graph.ShowGraph();
