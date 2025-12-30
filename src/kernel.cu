@@ -23,13 +23,13 @@ void deviceInfo()
 
 	// 输出设备名称
 	// std::cout << "Current GPU"<< device << ": " << prop.name << std::endl;
-	pr("Current GPU%d:%s\n", device, prop.name);
-	pr("Max threads per block: %d\n", prop.maxThreadsPerBlock);
-	pr("Max block dimensions: x=%d y=%d z=%d\n", prop.maxThreadsDim[0], prop.maxThreadsDim[1], prop.maxThreadsDim[2]);
-	pr("Max grid dimensions: x=%d y=%d z=%d\n", prop.maxGridSize[0], prop.maxGridSize[1], prop.maxGridSize[2]);
-	pr("Ms per clock: %.2f /ms\n", (float)prop.clockRate);
-	pr("Shared memory per block: %d KB\n", prop.sharedMemPerBlock / 1024 / 8);
-	pr("SM Num(Multiprocessors): %d\n", prop.multiProcessorCount);
+	// pr("Current GPU%d:%s\n", device, prop.name);
+	// pr("Max threads per block: %d\n", prop.maxThreadsPerBlock);
+	// pr("Max block dimensions: x=%d y=%d z=%d\n", prop.maxThreadsDim[0], prop.maxThreadsDim[1], prop.maxThreadsDim[2]);
+	// pr("Max grid dimensions: x=%d y=%d z=%d\n", prop.maxGridSize[0], prop.maxGridSize[1], prop.maxGridSize[2]);
+	// pr("Ms per clock: %.2f /ms\n", (float)prop.clockRate);
+	// pr("Shared memory per block: %d KB\n", prop.sharedMemPerBlock / 1024 / 8);
+	// pr("SM Num(Multiprocessors): %d\n", prop.multiProcessorCount);
 }
 
 inline int bitFloor(int x)
@@ -54,7 +54,7 @@ int getMaxBlocks()
 	CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, 0));
 	int maxBlocks = numBlocks * sm_count;
 	maxBlocks = bitFloor(maxBlocks);
-	pr("Max cooperative launch blocks: %d\n", maxBlocks);
+	// pr("Max cooperative launch blocks: %d\n", maxBlocks);
 	return maxBlocks;
 }
 
@@ -81,7 +81,7 @@ int main(int argc, char *argv[])
 	GraphMetaGpu graphMetaGpu;
 	// Float *temp;
 
-	pr("kmax = %d\n", graph.kmax);
+	// pr("kmax = %d\n", graph.kmax);
 	int tempKmax = graph.kmax / 2;
 
 	InitGraphGpu(graphGpu, graph);
@@ -102,7 +102,7 @@ int main(int argc, char *argv[])
 	for (int k = graph.kmax; k >= MIN_K; --k)
 	{
 		// if (k % 10 == 1)
-		pr("Current compute k = %d\n", k);
+		// pr("Current compute k = %d\n", k);
 
 		// Step1 提取子图
 		ClearGraphMetaGpu(graphMetaGpu, graph);
