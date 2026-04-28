@@ -15,9 +15,8 @@ public:
 	std::vector<Float> probs;
 	std::vector<int> cores;
 
-	// �ڵ���� ����core����
 	std::vector<int> nodes;
-	int point; // �α�
+	int point;
 
 	std::vector<Float> result;
 #ifdef CHECK_RESULT
@@ -41,77 +40,82 @@ public:
 
 	void ComputeCore()
 	{
-
-		int visited = 0;
-
-		int k = 0;
-		std::vector<int> vec(vertixNumber + 1);
-
-		std::queue<int> q;
-
-		// init
+		int maxDeg = 0;
 		for (int i = 0; i < vertixNumber; i++)
 		{
-			cores[i] = (offs[i + 1] - offs[i]);
+			cores[i] = offs[i + 1] - offs[i];
+			if (cores[i] > maxDeg)
+				maxDeg = cores[i];
 		}
 
-		while (visited < vertixNumber)
+		std::vector<int> binStart(maxDeg + 2, 0);
+		for (int i = 0; i < vertixNumber; i++)
+			binStart[cores[i]]++;
+		for (int d = 1; d <= maxDeg; d++)
+			binStart[d] += binStart[d - 1];
+		for (int d = maxDeg; d >= 1; d--)
+			binStart[d] = binStart[d - 1];
+		binStart[0] = 0;
+
+		std::vector<int> order(vertixNumber);
+		std::vector<int> pos(vertixNumber);
+		for (int i = 0; i < vertixNumber; i++)
 		{
-
-			for (int i = 0; i < vertixNumber; i++)
-			{
-				if (cores[i] == k)
-				{
-					// vec[e++] = i;
-					q.push(i);
-				}
-			}
-
-			while (!q.empty())
-			{
-				int u = q.front();
-				q.pop();
-				visited++;
-				for (int j = offs[u]; j < offs[u + 1]; j++)
-				{
-					int v = adj[j];
-					if (cores[v] > k)
-					{
-						cores[v]--;
-						if (cores[v] == k)
-						{
-							q.push(v);
-						}
-					}
-				}
-			}
-
-			k++;
+			int d = cores[i];
+			pos[i] = binStart[d];
+			order[binStart[d]] = i;
+			binStart[d]++;
 		}
+		for (int d = maxDeg; d >= 1; d--)
+			binStart[d] = binStart[d - 1];
+		binStart[0] = 0;
+
+		for (int i = 0; i < vertixNumber; i++)
+		{
+			int u = order[i];
+			for (int j = offs[u]; j < offs[u + 1]; j++)
+			{
+				int v = adj[j];
+				if (cores[v] > cores[u])
+				{
+					int dv = cores[v];
+					int pv = pos[v];
+					int pw = binStart[dv];
+					int w = order[pw];
+					if (v != w)
+					{
+						order[pv] = w;
+						order[pw] = v;
+						pos[w] = pv;
+						pos[v] = pw;
+					}
+					binStart[dv]++;
+					cores[v]--;
+				}
+			}
+		}
+
+		kmax = 0;
+		for (int i = 0; i < vertixNumber; i++)
+			if (cores[i] > kmax)
+				kmax = cores[i];
 	}
 
 	void SortCore()
 	{
+#pragma omp parallel for
 		for (int u = 0; u < vertixNumber; u++)
 		{
 			int deg = offs[u + 1] - offs[u];
-			// pr("kmax = %d, cores[%d]=%d\n", kmax, u, cores[u]);
-			kmax = std::max(kmax, cores[u]);
-			// pr("cur kmax = %d\n", kmax);
 			if (deg > 1)
 			{
 				std::vector<int> idx(deg);
 				for (int i = 0; i < deg; i++)
 				{
 					idx[i] = offs[u] + i;
-					// if (u == 6) {
-					//	pr("adj[%d] is %d\n", offs[u] + i, adj[offs[u] + i]+1);
-					// }
 				}
 				std::sort(idx.begin(), idx.end(), [this](int i, int j)
-						  {
-					//pr("i is %d, j is %d\n", i, j);
-					return cores[adj[i]] > cores[adj[j]]; });
+						  { return cores[adj[i]] > cores[adj[j]]; });
 
 				std::vector<int> adjTmp(deg);
 				std::vector<Float> probsTmp(deg);
@@ -125,9 +129,6 @@ public:
 				{
 					adj[offs[u] + i] = adjTmp[i];
 					probs[offs[u] + i] = probsTmp[i];
-					// if (u == 6) {
-					//	pr("adj[%d] is %d\n", offs[u] +i, adj[offs[u] + i]+1);
-					// }
 				}
 			}
 		}
@@ -151,7 +152,6 @@ public:
 		}
 	}
 
-	// ��ȡ��ǰCoreֵ>=k�ĵ��������ÿ�δ����kֻ�ܼ�С��
 	int GetCoreGtNum(int k)
 	{
 		int last_idx = point;
@@ -278,12 +278,9 @@ private:
 				adj[counter] = it.first;
 				probs[counter] = it.second;
 				counter++;
-				// pr("%d and %d has edge\n", i, it.first);
 			}
 		}
 		offs[vertixNumber] = counter;
-		// pr("%d", counter);
-		// pr("Current read file is %s\n", filePath);
 	}
 
 	void readBin(const char *filePath)
@@ -295,7 +292,6 @@ private:
 			return;
 		}
 
-		// 1. �� n��m
 		int n;
 		long long m;
 		if (std::fread(&n, sizeof(int), 1, in) != 1 ||
@@ -305,19 +301,11 @@ private:
 			std::fclose(in);
 			return;
 		}
-		// pr("n=%d m=%d\n", n, m);
 		vertixNumber = n;
 		edgeNumber = m;
-		// if (m % 2 != 0)
-		// {
-		// 	std::cerr << "EdgeNumber error! m = " << m << std::endl;
-		// 	std::fclose(in);
-		// 	return;
-		// }
 
 		this->initSpace();
 
-		// 2. ��������
 		std::vector<int> deg(n);
 		if (std::fread(deg.data(), sizeof(int), n, in) != size_t(n))
 		{
@@ -326,7 +314,6 @@ private:
 			return;
 		}
 
-		// 3. ����ƽ�����Ŀ��ڵ��б��� double �����б�
 		std::vector<int> tmp_u(m);
 		std::vector<double> tmp_p(m);
 		if (std::fread(tmp_u.data(), sizeof(int), m, in) != size_t(m))
@@ -343,13 +330,11 @@ private:
 		}
 		std::fclose(in);
 
-		// 4. ���� CSR �ṹ��offs��adj��probs
 		offs[0] = 0;
 		for (int i = 1; i <= n; ++i)
 		{
 			offs[i] = offs[i - 1] + deg[i - 1];
 		}
-		// ��֤��offs[n] Ӧ�õ��� m
 		if (offs[n] != m)
 		{
 			std::cerr << "Error: sum(deg) != m  (" << offs[n] << " vs " << m << ")\n";
@@ -361,21 +346,11 @@ private:
 			adj[idx] = tmp_u[idx];
 			probs[idx] = static_cast<Float>(tmp_p[idx]);
 		}
-
-		// for (int v = 0; v < 2; v++) {
-		//	std::cout << "Node " << v << " has deg = " << deg[v] << " neighbors:\n";
-		//	for (int eid = offs[v]; eid < offs[v + 1]; ++eid) {
-		//		std::cout
-		//			<< "    to = " << adj[eid]
-		//			<< ", prob = " << probs[eid]
-		//			<< "\n";
-		//	}
-		// }
 	}
 
 	bool isFileBin(const char *filename)
 	{
-		const char *ext = strrchr(filename, '.'); // �ҵ����һ�� '.'
+		const char *ext = strrchr(filename, '.');
 
 		if (ext != nullptr)
 		{

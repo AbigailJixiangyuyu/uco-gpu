@@ -3,7 +3,7 @@
 #include <cuda_runtime.h>
 
 // #define CHECK_RESULT
-// #define ONCE_POP4
+
 // #define TEST_TIME
 #define CLOCK_RATE 1455000.0f
 
@@ -25,7 +25,6 @@
 #define MAX_K 512
 #define MIN_K 1
 
-#define POP4 4
 
 #define SHFL_MASK 0xFFFFFFFF
 

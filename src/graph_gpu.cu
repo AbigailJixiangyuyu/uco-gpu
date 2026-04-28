@@ -33,13 +33,39 @@ void FreeGraphGpu(GraphGpu &graph)
 	CUDA_CHECK(cudaFree(graph.cores));
 }
 
+void MallocGlobalBuffer(GlobalBuffer &buffer, int size)
+{
+	buffer.size = size;
+	CUDA_CHECK(cudaMalloc((void **)&buffer.buffer, size * sizeof(int)));
+	CUDA_CHECK(cudaMalloc((void **)&buffer.tail, sizeof(int)));
+}
+
+void FreeGlobalBuffer(GlobalBuffer &buffer)
+{
+	CUDA_CHECK(cudaFree(buffer.buffer));
+	CUDA_CHECK(cudaFree(buffer.tail));
+}
+
+void MallocPartitionedBuffer(PartitionedBuffer &buffer, int size)
+{
+	buffer.capacity = size;
+	CUDA_CHECK(cudaMalloc((void **)&buffer.buffer, size * sizeof(int)));
+	CUDA_CHECK(cudaMalloc((void **)&buffer.highTail, sizeof(int)));
+	CUDA_CHECK(cudaMalloc((void **)&buffer.lowTail, sizeof(int)));
+	CUDA_CHECK(cudaMalloc((void **)&buffer.readIdx, sizeof(int)));
+}
+
+void FreePartitionedBuffer(PartitionedBuffer &buffer)
+{
+	CUDA_CHECK(cudaFree(buffer.buffer));
+	CUDA_CHECK(cudaFree(buffer.highTail));
+	CUDA_CHECK(cudaFree(buffer.lowTail));
+	CUDA_CHECK(cudaFree(buffer.readIdx));
+}
+
 void InitGraphMetaGpu(GraphMetaGpu &dst, Graph &src)
 {
 	size_t sz;
-
-	// sz = sizeof(int);
-	// CUDA_CHECK(cudaMalloc((void**)&dst.num, sz));
-	// CUDA_CHECK(cudaMemset(dst.num, 0, sz));
 
 	sz = src.vertixNumber * sizeof(int);
 
@@ -75,24 +101,14 @@ void InitGraphMetaGpu(GraphMetaGpu &dst, Graph &src)
 	CUDA_CHECK(cudaMalloc((void **)&dst.flag, sz));
 	CUDA_CHECK(cudaMemset(dst.flag, 0, sz));
 
-	sz = sizeof(GlobalBuffer);
-	CUDA_CHECK(cudaMalloc((void **)&dst.globalBuffer1, sz));
-	CUDA_CHECK(cudaMemset(dst.globalBuffer1, 0, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.globalBuffer2, sz));
-	CUDA_CHECK(cudaMemset(dst.globalBuffer2, 0, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.fastBuffer, sz));
-	CUDA_CHECK(cudaMemset(dst.fastBuffer, 0, sz));
-	CUDA_CHECK(cudaMalloc((void **)&dst.slowBuffer, sz));
-	CUDA_CHECK(cudaMemset(dst.slowBuffer, 0, sz));
-
-	CUDA_CHECK(cudaMalloc((void **)&dst.refactorBuffer, sizeof(RefactorBuffer)));
-	CUDA_CHECK(cudaMalloc((void **)&dst.storeBuffer, sizeof(StoreBuffer)));
-	CUDA_CHECK(cudaMalloc((void **)&dst.indexTable, sizeof(IndexTable)));
+	MallocGlobalBuffer(dst.globalBuffer1, src.vertixNumber);
+	MallocPartitionedBuffer(dst.globalBuffer2, src.vertixNumber);
+	MallocGlobalBuffer(dst.slowBuffer, src.vertixNumber);
+	MallocGlobalBuffer(dst.fastBuffer, src.vertixNumber);
 }
 
 void FreeGraphMetaGpu(GraphMetaGpu &meta)
 {
-	// CUDA_CHECK(cudaFree(meta.num));
 	CUDA_CHECK(cudaFree(meta.nodes));
 	CUDA_CHECK(cudaFree(meta.coreDegs));
 	CUDA_CHECK(cudaFree(meta.deleted));
@@ -105,8 +121,10 @@ void FreeGraphMetaGpu(GraphMetaGpu &meta)
 	CUDA_CHECK(cudaFree(meta.remain));
 	CUDA_CHECK(cudaFree(meta.flag));
 
-	CUDA_CHECK(cudaFree(meta.globalBuffer1));
-	CUDA_CHECK(cudaFree(meta.globalBuffer2));
+	FreeGlobalBuffer(meta.globalBuffer1);
+	FreePartitionedBuffer(meta.globalBuffer2);
+	FreeGlobalBuffer(meta.slowBuffer);
+	FreeGlobalBuffer(meta.fastBuffer);
 }
 
 void ClearGraphMetaGpu(GraphMetaGpu &dst, Graph &src)
@@ -153,11 +171,6 @@ __global__ void ComputeCoreDeg(int k, int num,
 	int globalThreadNum = gridDim.x * blockDim.x;
 	int globalThreadId = blockDim.x * blockIdx.x + threadIdx.x;
 
-	// if (globalThreadId == 0) {
-	//	for (int i = 0; i < 9; i++) {
-	//		CUDA_INFO("cores[%d]=%d", i, cores[i]);
-	//	}
-	// }
 	int u, v, left, right;
 	for (int i = globalThreadId; i < num; i += globalThreadNum)
 	{
@@ -170,7 +183,6 @@ __global__ void ComputeCoreDeg(int k, int num,
 			if (cores[v] < k)
 			{
 				degs[u] = j - left;
-				// CUDA_INFO("k=%d,degs[%d]=%d j=%d left=%d v=%d %d", k, u, degs[u], j, left, v, cores[v]);
 				break;
 			}
 			if (j == right - 1)
